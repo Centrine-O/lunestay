@@ -6,9 +6,9 @@ DB_HOST=localhost
 DB_PORT=5433
 DB_USER=lunestay
 DB_NAME=lunestay
-DB_PASSWORD=lunestay   # ← add this line
+DB_PASSWORD=lunestay   
 
-export PGPASSWORD=$DB_PASSWORD   # ← this makes psql use it without asking
+export PGPASSWORD=$DB_PASSWORD   # ← this makes psql use  the password without asking
 
 echo "Running all migrations against PostgreSQL at $DB_HOST:$DB_PORT..."
 
