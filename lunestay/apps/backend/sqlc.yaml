@@ -21,3 +21,13 @@ sql:
             go_type:
               type: "time.Time"
               pointer: true
+          # Money is BIGINT cents, so the only NUMERIC left is `bathrooms`,
+          # where halves are real and precision does not matter. float64 keeps
+          # pgtype.Numeric out of the service and the DTOs.
+          - db_type: "pg_catalog.numeric"
+            go_type: "float64"
+          - db_type: "pg_catalog.numeric"
+            nullable: true
+            go_type:
+              type: "float64"
+              pointer: true
