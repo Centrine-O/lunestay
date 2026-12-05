@@ -45,3 +45,7 @@ apps/backend/api
 apps/backend/admin
 apps/backend/cmd/api/api
 apps/backend/cmd/admin/admin
+
+# Playwright
+/apps/frontend/test-results/
+/apps/frontend/playwright-report/

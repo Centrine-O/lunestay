@@ -23,7 +23,7 @@ async function googleAvailable(): Promise<boolean> {
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; error?: string }>;
+  searchParams: Promise<{ next?: string; error?: string; notice?: string }>;
 }) {
   if (await getCurrentUser()) redirect("/");
 
@@ -32,6 +32,11 @@ export default async function LoginPage({
     <LoginForm
       next={params.next}
       errorCode={params.error}
+      notice={
+        params.notice === "password_reset"
+          ? "Password updated. Please log in."
+          : undefined
+      }
       googleEnabled={await googleAvailable()}
     />
   );

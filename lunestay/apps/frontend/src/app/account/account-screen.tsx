@@ -37,8 +37,8 @@ export function AccountScreen({ user }: { user: User }) {
   async function logOut() {
     try {
       await apiFetch("/auth/logout", { method: "POST" });
-      router.refresh();
-      router.push("/");
+      // A full load, so the server re-renders the header without the cookie.
+      window.location.assign("/");
     } catch {
       toast.error("We couldn't log you out. Please try again.");
     }

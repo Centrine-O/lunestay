@@ -1,9 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
 
 import { ApiError, apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -12,7 +10,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 type State = "working" | "expired" | "failed";
 
 export function VerifyEmail({ token }: { token: string }) {
-  const router = useRouter();
   const [state, setState] = useState<State>(token ? "working" : "expired");
 
   // React runs effects twice in development. The token is single-use, so a
@@ -29,9 +26,10 @@ export function VerifyEmail({ token }: { token: string }) {
           method: "POST",
           body: JSON.stringify({ token }),
         });
-        toast.success("Your email is verified. You're logged in.");
-        router.refresh();
-        router.replace("/");
+        // A full navigation, not router.replace: the header lives in the root
+        // layout, which is shared with this page and would keep its
+        // signed-out render across a client-side navigation.
+        window.location.assign("/");
       } catch (error) {
         if (error instanceof ApiError && error.code === "invalid_token") {
           setState("expired");
@@ -40,7 +38,7 @@ export function VerifyEmail({ token }: { token: string }) {
         }
       }
     })();
-  }, [token, router]);
+  }, [token]);
 
   if (state === "working") {
     return (

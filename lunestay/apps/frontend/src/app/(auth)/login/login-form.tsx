@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -24,13 +23,15 @@ function safeNext(next: string | undefined): string {
 export function LoginForm({
   next,
   errorCode,
+  notice,
   googleEnabled,
 }: {
   next?: string;
   errorCode?: string;
+  /** A neutral message from wherever the person came from, e.g. a reset. */
+  notice?: string;
   googleEnabled: boolean;
 }) {
-  const router = useRouter();
   const [banner, setBanner] = useState(messageForCode(errorCode));
 
   const form = useForm<LoginValues>({
@@ -45,10 +46,10 @@ export function LoginForm({
     setBanner("");
     try {
       await apiFetch("/auth/login", { method: "POST", body: JSON.stringify(values) });
-      // The header is server-rendered from the cookie, so refresh before
-      // navigating or it would still show the signed-out state.
-      router.refresh();
-      router.push(destination);
+      // The header is server-rendered in the root layout from the cookie, and
+      // a client-side navigation reuses that layout's signed-out render. Only
+      // a full load re-renders it with the session.
+      window.location.assign(destination);
     } catch (error) {
       setBanner(applyApiError(error, setError));
     }
@@ -63,6 +64,7 @@ export function LoginForm({
 
       <CardContent className="flex flex-col gap-4">
         {banner ? <Alert variant="destructive">{banner}</Alert> : null}
+        {!banner && notice ? <Alert>{notice}</Alert> : null}
 
         {googleEnabled ? (
           <>

@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -19,17 +18,16 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 export function SiteHeader({ user }: { user: User | null }) {
-  const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
 
   async function logOut() {
     setLoggingOut(true);
     try {
       await apiFetch("/auth/logout", { method: "POST" });
-      // The header is rendered on the server from the cookie, so the page has
-      // to be refetched for it to show the signed-out state.
-      router.refresh();
-      router.push("/");
+      // This header is rendered on the server, in the root layout, from the
+      // cookie. A client-side navigation keeps that layout's existing render,
+      // so only a full page load shows the signed-out state.
+      window.location.assign("/");
     } catch {
       toast.error("We couldn't log you out. Please try again.");
     } finally {

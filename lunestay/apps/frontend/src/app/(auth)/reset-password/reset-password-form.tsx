@@ -1,11 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { toast } from "sonner";
 
 import { ApiError, apiFetch } from "@/lib/api";
 import { applyApiError } from "@/lib/form";
@@ -17,7 +15,6 @@ import { Input } from "@/components/ui/input";
 import { FieldError, Label } from "@/components/ui/label";
 
 export function ResetPasswordForm({ token }: { token: string }) {
-  const router = useRouter();
   const [banner, setBanner] = useState("");
   const [expired, setExpired] = useState(!token);
 
@@ -34,10 +31,10 @@ export function ResetPasswordForm({ token }: { token: string }) {
         method: "POST",
         body: JSON.stringify({ token, password: values.password }),
       });
-      // The reset signs out every session, including any on this device.
-      toast.success("Password updated. Please log in.");
-      router.refresh();
-      router.push("/login");
+      // The reset signs out every session, including any on this device, so
+      // the server-rendered header has to be rebuilt by a full page load. The
+      // notice travels in the URL because the toast would not survive it.
+      window.location.assign("/login?notice=password_reset");
     } catch (error) {
       if (error instanceof ApiError && error.code === "invalid_token") {
         setExpired(true);
