@@ -84,3 +84,62 @@ Next steps:
 1. Phase 2 — listings: create, edit, photos, amenities, calendar.
 2. Phase 3 — search by place and dates, over PostGIS.
 3. Phase 4 — booking and payment in KES.
+
+## 2026-12-06 — Phase 2: listings
+
+Summary:
+- A host can take a place from nothing to published: six sections — basics,
+  the space, location, photos, amenities, pricing — each saved as it is
+  typed, with a calendar for blocking dates.
+- A listing starts as a real row. "List a place" POSTs an empty draft before
+  the host types anything, so closing the tab loses nothing and every later
+  edit is a PATCH against a row that exists.
+- Photos go through a `Storage` interface: a filesystem backend for
+  development and CI, an S3 one for production. The API serves every photo
+  itself from `/api/v1/photos/*`, because a draft's photos are visible only
+  to its host and that is a decision for the service, not a bucket policy.
+- Amenities are a seeded table, not free text. "WiFi", "wifi" and "Wi-Fi"
+  cannot all be the same thing in a search filter, so phase 3 gets ids.
+- The pin is dropped on an OpenStreetMap tile layer with no geocoder. A host
+  knows where their house is, and every geocoding service wants either an API
+  key or the address in a request to a third party.
+
+What the design turns on:
+- One status column — `draft`, `published`, `unpublished` — and no second
+  `is_active` flag. Two flags would allow a published-but-inactive state
+  nobody could explain.
+- Every descriptive column is nullable, so an unanswered field is a different
+  state from one answered with nothing. A table constraint,
+  `published_listings_are_complete`, keeps an incomplete row from reaching
+  `published` whatever writes it.
+- The publish gate is one table in `requirements.go`, read by three things:
+  the gate itself, the editor's per-section indicators, and the tests. A host
+  told they are finished and then refused has been lied to by one of them, so
+  there is only one of them.
+- Money is `BIGINT` cents. Shillings in the box, cents on the wire; no float
+  ever touches a price.
+- A refused publish answers 422 with the fields still missing, and the editor
+  renders each as a link to the section that answers it.
+
+Deferred, on purpose:
+- PostGIS. The pin is two `DOUBLE PRECISION` columns; the geometry column and
+  its index arrive in phase 3 with search, which is the first thing to need
+  them. The server this runs against has no PostGIS extension available.
+- Reviews and messaging migrations, which referenced `bookings`. They move to
+  phase 5, after phase 4 creates that table — migrating to head would
+  otherwise fail outright.
+
+Current state:
+- Backend: `internal/listings` (service, patch, publish gate, photos,
+  calendar), `internal/storage` (filesystem and S3), `RequireHost` in
+  `internal/httpx`.
+- Frontend: the host's places, a one-page editor with autosave, drag-ordered
+  photos, the amenity grid, the map pin, the month calendar.
+- Tests: Go HTTP tests against a real Postgres, vitest over the pure modules
+  (money, autosave, photo rules, the month grid), and a Playwright journey
+  that signs up, becomes a host and publishes a listing with nothing stubbed.
+
+Next steps:
+1. Phase 3 — search by place and dates, over PostGIS.
+2. Phase 4 — booking and payment in KES, through Paystack.
+3. Phase 5 — reviews and messaging.

@@ -121,6 +121,7 @@ export function PublishBar({
       {blockers !== null ? (
         <div
           role="alert"
+          aria-label="What this place still needs"
           className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm"
         >
           <p className="font-medium text-amber-900">

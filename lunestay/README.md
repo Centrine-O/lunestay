@@ -95,6 +95,28 @@ pnpm exec playwright test
 Signup is rate limited to 5 an hour per IP, so repeated local runs will
 eventually be refused. Restart Redis to clear the counters.
 
+## Listing photos
+
+Photos are written through a small `Storage` interface, so where the bytes
+live is configuration rather than code:
+
+| Variable | Default | What it means |
+|---|---|---|
+| `STORAGE_BACKEND` | `filesystem` | `filesystem` or `s3`. |
+| `STORAGE_PATH` | `./uploads` | Where `filesystem` writes. Git-ignored. |
+| `S3_BUCKET` | — | Required when the backend is `s3`. |
+| `S3_REGION` | — | Required when the backend is `s3`. |
+| `S3_ENDPOINT` | — | Optional, for an S3-compatible service. |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | — | Optional; without them the AWS default credential chain is used. |
+
+The API serves every photo itself, from `/api/v1/photos/*`, whichever backend
+holds it: a draft's photos are visible only to its host, and that decision
+belongs in the service, not in a bucket policy.
+
+A note on geography: a listing's pin is stored as two `DOUBLE PRECISION`
+columns, not a PostGIS geometry. Phase 3 adds the geometry column and the
+spatial index along with search, which is the first thing that needs them.
+
 ## The first admin
 
 Roles are not self-service. Promote an account from the command line once it
