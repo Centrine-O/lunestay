@@ -1,4 +1,6 @@
-.PHONY: up down migrate dev test sqlc
+.PHONY: up down migrate dev dev-api dev-redis test sqlc admin
+
+# --- Docker stack (for machines with Docker available) ---------------------
 
 up:
 	docker compose up -d postgres redis minio mailpit
@@ -7,15 +9,26 @@ up:
 down:
 	docker compose down
 
-# Stub: becomes `cd apps/backend && go run ./cmd/api migrate` in Task 3.
+# --- Application -----------------------------------------------------------
+
 migrate:
-	@echo "migrate: not implemented yet (added in Task 3)"
+	cd apps/backend && go run ./cmd/api migrate
 
 dev:
 	pnpm exec turbo run dev & cd apps/backend && go run ./cmd/api
+
+dev-api:
+	cd apps/backend && go run ./cmd/api
+
+# An in-memory stand-in for Redis, for developing without Docker.
+dev-redis:
+	cd apps/backend && go run ./cmd/devredis
 
 test:
 	cd apps/backend && go test -p 1 ./...
 
 sqlc:
 	cd apps/backend && sqlc generate
+
+admin:
+	cd apps/backend && go run ./cmd/admin $(ARGS)
