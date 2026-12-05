@@ -8,7 +8,10 @@ import type { SaveStatus } from "@/lib/autosave";
 
 import { missingIn, SECTIONS, summarise, type SectionID } from "./sections";
 import { useAutosave } from "./use-autosave";
+import { AmenitiesSection } from "./sections/amenities";
 import { BasicsSection } from "./sections/basics";
+import { LocationSection } from "./sections/location";
+import { PhotosSection } from "./sections/photos";
 import { PricingSection } from "./sections/pricing";
 import { SpaceSection } from "./sections/space";
 
@@ -44,9 +47,11 @@ export function ListingEditor({
   const body: Record<SectionID, ReactNode> = {
     basics: <BasicsSection listing={listing} onChange={change} />,
     space: <SpaceSection listing={listing} onChange={change} />,
-    location: <ComingInNextTask name="Location" />,
-    photos: <ComingInNextTask name="Photos" />,
-    amenities: <ComingInNextTask name="Amenities" />,
+    location: <LocationSection listing={listing} onChange={change} />,
+    photos: <PhotosSection listing={listing} onListing={setListing} />,
+    amenities: (
+      <AmenitiesSection listing={listing} amenities={amenities} onListing={setListing} />
+    ),
     pricing: <PricingSection listing={listing} onChange={change} />,
   };
 
@@ -136,9 +141,6 @@ export function ListingEditor({
         </div>
       </div>
 
-      <p className="text-sm text-muted-foreground md:hidden">
-        {amenities.length} amenities available.
-      </p>
     </div>
   );
 }
@@ -175,7 +177,3 @@ function SectionPanel({
   );
 }
 
-/** A placeholder for the sections the next task builds. */
-function ComingInNextTask({ name }: { name: string }) {
-  return <p className="text-sm text-muted-foreground">{name} is not built yet.</p>;
-}
