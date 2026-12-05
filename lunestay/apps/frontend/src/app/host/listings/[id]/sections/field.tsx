@@ -1,7 +1,13 @@
+
+
+
+
+
 "use client";
 
 import { useId, type ReactNode } from "react";
 
+import { stepDown, stepUp } from "@/lib/counter";
 import { Label } from "@/components/ui/label";
 
 /** Field pairs a label with a control and an optional hint. */
@@ -35,15 +41,18 @@ export function Counter({
   value,
   min,
   max,
+  step = 1,
   onChange,
 }: {
   label: string;
   value: number | null;
   min: number;
   max: number;
+  /** Bathrooms go in halves; everything else in whole units. */
+  step?: number;
   onChange: (value: number) => void;
 }) {
-  const current = value ?? min;
+  const bounds = { min, max, step };
   return (
     <div className="flex items-center justify-between border-b border-border py-3 last:border-b-0">
       <span className="text-sm">{label}</span>
@@ -51,8 +60,8 @@ export function Counter({
         <button
           type="button"
           aria-label={`Fewer ${label.toLowerCase()}`}
-          disabled={current <= min}
-          onClick={() => onChange(current - 1)}
+          disabled={value !== null && value <= min}
+          onClick={() => onChange(stepDown(value, bounds))}
           className="flex h-8 w-8 items-center justify-center rounded-full border border-border disabled:opacity-40"
         >
           −
@@ -63,8 +72,8 @@ export function Counter({
         <button
           type="button"
           aria-label={`More ${label.toLowerCase()}`}
-          disabled={current >= max}
-          onClick={() => onChange(current + 1)}
+          disabled={value !== null && value >= max}
+          onClick={() => onChange(stepUp(value, bounds))}
           className="flex h-8 w-8 items-center justify-center rounded-full border border-border disabled:opacity-40"
         >
           +

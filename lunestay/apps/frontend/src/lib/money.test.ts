@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { centsToShillings, shillingsToCents } from "./money";
+import { centsToShillings, readMoneyField, shillingsToCents } from "./money";
 
 describe("shillingsToCents", () => {
   it("converts whole shillings", () => {
@@ -46,5 +46,38 @@ describe("centsToShillings", () => {
 
   it("renders a real zero as zero", () => {
     expect(centsToShillings(0)).toBe("0");
+  });
+});
+
+describe("readMoneyField", () => {
+  // Emptying an optional fee has to mean something. Sending nothing left the
+  // field looking blank and saved while the old amount was still stored, so a
+  // host who removed their cleaning fee found it back after a reload.
+  it("reads an emptied optional field as zero", () => {
+    expect(readMoneyField("", { allowZero: true })).toEqual({ cents: 0 });
+    expect(readMoneyField("   ", { allowZero: true })).toEqual({ cents: 0 });
+  });
+
+  // A required amount has no zero to fall back to, and the publish gate is
+  // what tells the host it is missing.
+  it("reads an emptied required field as nothing to send", () => {
+    expect(readMoneyField("", { allowZero: false })).toEqual({});
+  });
+
+  it("reads a typed amount as cents", () => {
+    expect(readMoneyField("4500", { allowZero: false })).toEqual({ cents: 450000 });
+    expect(readMoneyField("4,500", { allowZero: true })).toEqual({ cents: 450000 });
+  });
+
+  it("reads an explicit zero as zero where zero is allowed", () => {
+    expect(readMoneyField("0", { allowZero: true })).toEqual({ cents: 0 });
+  });
+
+  // A half-typed or impossible number is said out loud and sent nowhere.
+  it("reports what cannot be an amount", () => {
+    expect(readMoneyField("4.5", { allowZero: true }).problem).toBeTruthy();
+    expect(readMoneyField("-2", { allowZero: true }).problem).toBeTruthy();
+    expect(readMoneyField("0", { allowZero: false }).problem).toBeTruthy();
+    expect(readMoneyField("abc", { allowZero: false }).cents).toBeUndefined();
   });
 });

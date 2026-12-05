@@ -37,8 +37,9 @@ export function SpaceSection({
       <Counter
         label="Bathrooms"
         value={listing.bathrooms}
-        min={1}
+        min={0.5}
         max={50}
+        step={0.5}
         onChange={(bathrooms) => onChange({ bathrooms })}
       />
     </div>

@@ -204,3 +204,43 @@ func TestPatchReportsBadFields(t *testing.T) {
 		t.Errorf("want a message on price_per_night_cents; got %s", resp.Raw)
 	}
 }
+
+// The host's list of places shows each one's cover photo. Without it every
+// row on that page is a grey rectangle.
+func TestListListingsIncludesCoverPhoto(t *testing.T) {
+	api := apitest.New(t)
+	c := hostClient(t, api, "list-cover@x.com")
+	withPhoto := createListing(t, c)
+	withoutPhoto := createListing(t, c)
+
+	upload := c.PostFile(fmt.Sprintf("/api/v1/listings/%d/photos", withPhoto),
+		"file", "room.png", pngBytes(64))
+	if upload.Status != http.StatusCreated {
+		t.Fatalf("upload: status %d body %s", upload.Status, upload.Raw)
+	}
+	coverURL, _ := upload.Body["url"].(string)
+	if coverURL == "" {
+		t.Fatalf("upload returned no url: %s", upload.Raw)
+	}
+
+	resp := c.Get("/api/v1/listings")
+	if resp.Status != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body %s", resp.Status, resp.Raw)
+	}
+	items, _ := resp.Body["listings"].([]any)
+
+	found := map[int64]any{}
+	for _, item := range items {
+		row, _ := item.(map[string]any)
+		id, _ := row["id"].(float64)
+		found[int64(id)] = row["cover_photo_url"]
+	}
+
+	if got := found[withPhoto]; got != coverURL {
+		t.Errorf("cover_photo_url = %v, want %q", got, coverURL)
+	}
+	// A listing with no photos says so with a null, not with someone else's.
+	if got := found[withoutPhoto]; got != nil {
+		t.Errorf("cover_photo_url = %v, want null for a listing with no photos", got)
+	}
+}

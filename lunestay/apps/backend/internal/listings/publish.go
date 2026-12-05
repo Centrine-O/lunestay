@@ -25,6 +25,28 @@ func (e *IncompleteError) Error() string {
 	return "listing is not ready to publish: " + strings.Join(names, ", ")
 }
 
+// gateIfLive refuses a change that would leave a published listing unusable.
+//
+// The gate is not a one-time door. A guest sees a listing as it is now, not as
+// it was the day it went up, so emptying its title or deleting its last photo
+// has to be refused exactly as publishing without them would be. Callers run
+// this inside the transaction that made the change, so a refusal rolls the
+// change back rather than reporting one state and storing another.
+func (s *Service) gateIfLive(ctx context.Context, q *sqlc.Queries, l sqlc.Listing) error {
+	if l.Status != "published" {
+		return nil
+	}
+
+	photos, err := q.CountListingPhotos(ctx, l.ID)
+	if err != nil {
+		return fmt.Errorf("count photos: %w", err)
+	}
+	if missing := missingFor(l, int(photos)); len(missing) > 0 {
+		return &IncompleteError{Missing: missing}
+	}
+	return nil
+}
+
 // Publish makes a listing live, if it is complete.
 //
 // The gate runs on every publish, including re-publishing something that was

@@ -72,27 +72,38 @@ func (s *Service) Patch(ctx context.Context, id, hostID int64, in PatchInput) (s
 		return sqlc.Listing{}, httpx.ValidationError(fields)
 	}
 
-	updated, err := s.q.UpdateListing(ctx, sqlc.UpdateListingParams{
-		ID:                   id,
-		HostID:               hostID,
-		Title:                clean.Title,
-		Description:          clean.Description,
-		PropertyType:         clean.PropertyType,
-		RoomType:             clean.RoomType,
-		GuestCapacity:        clean.GuestCapacity,
-		Bedrooms:             clean.Bedrooms,
-		Beds:                 clean.Beds,
-		Bathrooms:            clean.Bathrooms,
-		PricePerNightCents:   clean.PricePerNightCents,
-		CleaningFeeCents:     clean.CleaningFeeCents,
-		SecurityDepositCents: clean.SecurityDepositCents,
-		LocationLat:          clean.LocationLat,
-		LocationLng:          clean.LocationLng,
-		LocationAddress:      clean.LocationAddress,
-		LocationCity:         clean.LocationCity,
+	var updated sqlc.Listing
+	err := s.inTx(ctx, func(q *sqlc.Queries) error {
+		var err error
+		updated, err = q.UpdateListing(ctx, sqlc.UpdateListingParams{
+			ID:                   id,
+			HostID:               hostID,
+			Title:                clean.Title,
+			Description:          clean.Description,
+			PropertyType:         clean.PropertyType,
+			RoomType:             clean.RoomType,
+			GuestCapacity:        clean.GuestCapacity,
+			Bedrooms:             clean.Bedrooms,
+			Beds:                 clean.Beds,
+			Bathrooms:            clean.Bathrooms,
+			PricePerNightCents:   clean.PricePerNightCents,
+			CleaningFeeCents:     clean.CleaningFeeCents,
+			SecurityDepositCents: clean.SecurityDepositCents,
+			LocationLat:          clean.LocationLat,
+			LocationLng:          clean.LocationLng,
+			LocationAddress:      clean.LocationAddress,
+			LocationCity:         clean.LocationCity,
+		})
+		if err != nil {
+			return fmt.Errorf("update listing: %w", err)
+		}
+
+		// An edit that would make a live listing unusable is refused, and the
+		// refusal rolls this write back.
+		return s.gateIfLive(ctx, q, updated)
 	})
 	if err != nil {
-		return sqlc.Listing{}, fmt.Errorf("update listing: %w", err)
+		return sqlc.Listing{}, err
 	}
 	return updated, nil
 }

@@ -191,9 +191,23 @@ func (h *Handlers) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ids := make([]int64, 0, len(mine))
+	for _, l := range mine {
+		ids = append(ids, l.ID)
+	}
+	covers, err := h.svc.CoverPhotos(r.Context(), ids)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
 	out := make([]SummaryResponse, 0, len(mine))
 	for _, l := range mine {
-		out = append(out, Summary(l, nil))
+		var cover *string
+		if url, ok := covers[l.ID]; ok {
+			cover = &url
+		}
+		out = append(out, Summary(l, cover))
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"listings": out})
 }

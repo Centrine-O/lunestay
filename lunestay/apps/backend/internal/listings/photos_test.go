@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -88,6 +90,25 @@ func assertNothingStored(t *testing.T, svc *listings.Service, store *storage.Fil
 	}
 	if len(photos) != 0 {
 		t.Fatalf("a refused upload left %d photo rows", len(photos))
+	}
+
+	// Review Focus 4 asks that nothing reach storage either. A row count
+	// cannot see an orphaned file, so walk the root and look.
+	var files []string
+	err = filepath.WalkDir(store.Root(), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk storage root: %v", err)
+	}
+	if len(files) != 0 {
+		t.Errorf("a refused upload wrote %v", files)
 	}
 }
 

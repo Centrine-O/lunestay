@@ -43,6 +43,10 @@ func NewFilesystem(root string) (*Filesystem, error) {
 	return &Filesystem{root: abs}, nil
 }
 
+// Root is the absolute directory this store writes under. It exists so a test
+// can prove that a refused upload left nothing on disk.
+func (f *Filesystem) Root() string { return f.root }
+
 // path turns a key into an absolute path inside the root, or refuses.
 func (f *Filesystem) path(key string) (string, error) {
 	if !keyPattern.MatchString(key) {

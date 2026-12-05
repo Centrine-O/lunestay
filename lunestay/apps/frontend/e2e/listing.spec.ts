@@ -73,8 +73,12 @@ test("a host can take a place from draft to published and manage its calendar", 
     await openSection(page, "Location");
     await expect(page.getByText("No pin yet.")).toBeVisible();
 
-    // Clicking the map drops the pin; no geocoder is involved.
-    await page.getByRole("application", { name: /^Map\./ }).click();
+    // Clicking the map drops the pin; no geocoder is involved. The click is
+    // offset from the centre, which is where the draggable marker sits — a
+    // marker swallows the click that would otherwise reach the map.
+    await page
+      .getByRole("application", { name: /^Map\./ })
+      .click({ position: { x: 120, y: 60 } });
     await expect(page.getByText(/^Pin at /)).toBeVisible();
 
     await page.getByLabel("Street address").fill("12 Marula Lane");
@@ -95,7 +99,12 @@ test("a host can take a place from draft to published and manage its calendar", 
   await test.step("amenities", async () => {
     await openSection(page, "Amenities");
     await page.getByLabel("WiFi").check();
-    await expect(page.getByText("Saving…")).toHaveCount(0);
+
+    // "Saving…" going away proves nothing — it can be read before the request
+    // has even started. A reload is what proves the tick was stored.
+    await page.reload();
+    await openSection(page, "Amenities");
+    await expect(page.getByLabel("WiFi")).toBeChecked();
   });
 
   await test.step("a price", async () => {
@@ -125,14 +134,15 @@ test("a host can take a place from draft to published and manage its calendar", 
     // date the suite runs on.
     await page.getByRole("button", { name: "Next month" }).click();
 
+    // Resolve both dates to names before clicking either. Blocking the first
+    // one takes it out of the "available" set, so an index into that set would
+    // point at a different day by the time the second click happens.
     const days = page.getByRole("button", { name: /\d{4}-\d{2}-\d{2}, available$/ });
-    const first = days.nth(9);
-    const second = days.nth(10);
-    const firstDate = (await first.getAttribute("aria-label"))!.split(",")[0];
-    const secondDate = (await second.getAttribute("aria-label"))!.split(",")[0];
+    const firstDate = (await days.nth(9).getAttribute("aria-label"))!.split(",")[0];
+    const secondDate = (await days.nth(10).getAttribute("aria-label"))!.split(",")[0];
 
-    await first.click();
-    await second.click();
+    await page.getByRole("button", { name: `${firstDate}, available` }).click();
+    await page.getByRole("button", { name: `${secondDate}, available` }).click();
     await expect(page.getByRole("button", { name: `${firstDate}, blocked` })).toBeVisible();
     await expect(page.getByRole("button", { name: `${secondDate}, blocked` })).toBeVisible();
 
