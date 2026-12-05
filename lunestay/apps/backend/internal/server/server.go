@@ -17,6 +17,7 @@ import (
 	"github.com/Centrine-O/lunestay/apps/backend/internal/config"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/db/sqlc"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/httpx"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/listings"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/mail"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/session"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/users"
@@ -51,6 +52,7 @@ func New(d Deps) http.Handler {
 	authHandlers := auth.NewHandlers(authService, limiter, d.Config.TrustedProxies, d.Config.IsProd(), d.Google)
 	userHandlers := users.NewHandlers(queries)
 	adminHandlers := admin.NewHandlers(admin.NewService(queries, sessions))
+	listingHandlers := listings.NewHandlers(listings.NewService(queries, d.DB, d.Now))
 
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)
@@ -68,6 +70,7 @@ func New(d Deps) http.Handler {
 		r.Route("/auth", authHandlers.Routes)
 		userHandlers.Routes(r, httpx.RequireUser, httpx.RequireVerified)
 		adminHandlers.Routes(r, httpx.RequireAdmin)
+		listingHandlers.Routes(r, httpx.RequireHost)
 	})
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {

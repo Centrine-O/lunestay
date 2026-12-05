@@ -1,0 +1,144 @@
+package listings
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/Centrine-O/lunestay/apps/backend/internal/db/sqlc"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/httpx"
+)
+
+// Handlers serves the listing endpoints.
+type Handlers struct {
+	svc *Service
+}
+
+// NewHandlers builds the handler set.
+func NewHandlers(svc *Service) *Handlers { return &Handlers{svc: svc} }
+
+// Routes mounts the listing endpoints. The caller supplies the host guard, so
+// this package does not decide who may host.
+func (h *Handlers) Routes(r chi.Router, requireHost func(http.Handler) http.Handler) {
+	r.Group(func(r chi.Router) {
+		r.Use(requireHost)
+
+		r.Post("/listings", h.create)
+		r.Get("/listings", h.list)
+		r.Get("/listings/{id}", h.get)
+		r.Patch("/listings/{id}", h.patch)
+		r.Delete("/listings/{id}", h.delete)
+	})
+}
+
+func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
+	user, _ := httpx.UserFrom(r.Context())
+
+	listing, err := h.svc.CreateDraft(r.Context(), user.ID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, Detail(listing, nil, nil))
+}
+
+func (h *Handlers) list(w http.ResponseWriter, r *http.Request) {
+	user, _ := httpx.UserFrom(r.Context())
+
+	mine, err := h.svc.ListForHost(r.Context(), user.ID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	out := make([]SummaryResponse, 0, len(mine))
+	for _, l := range mine {
+		out = append(out, Summary(l, nil))
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"listings": out})
+}
+
+func (h *Handlers) get(w http.ResponseWriter, r *http.Request) {
+	user, _ := httpx.UserFrom(r.Context())
+	id, err := listingID(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	listing, err := h.svc.Get(r.Context(), id, user.ID)
+	if err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, h.detail(r, listing))
+}
+
+func (h *Handlers) patch(w http.ResponseWriter, r *http.Request) {
+	user, _ := httpx.UserFrom(r.Context())
+	id, err := listingID(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	var in PatchInput
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	listing, err := h.svc.Patch(r.Context(), id, user.ID, in)
+	if err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, h.detail(r, listing))
+}
+
+func (h *Handlers) delete(w http.ResponseWriter, r *http.Request) {
+	user, _ := httpx.UserFrom(r.Context())
+	id, err := listingID(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	if err := h.svc.DeleteDraft(r.Context(), id, user.ID); err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// detail assembles the editor's view. Photos and amenities are filled in by
+// later tasks; until then a listing honestly has none.
+func (h *Handlers) detail(r *http.Request, listing sqlc.Listing) DetailResponse {
+	return Detail(listing, nil, nil)
+}
+
+// listingID reads the {id} path parameter.
+func listingID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		// Not a number is not a listing, and saying so would distinguish a
+		// malformed id from one that is simply not yours.
+		return 0, httpx.Errorf(http.StatusNotFound, "not_found", "No such listing.")
+	}
+	return id, nil
+}
+
+// apiError maps the service's errors onto the wire.
+func apiError(err error) error {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return httpx.Errorf(http.StatusNotFound, "not_found", "No such listing.")
+	case errors.Is(err, ErrNotADraft):
+		return httpx.Errorf(http.StatusConflict, "not_a_draft",
+			"A published listing can be unpublished, but not deleted.")
+	default:
+		return err
+	}
+}

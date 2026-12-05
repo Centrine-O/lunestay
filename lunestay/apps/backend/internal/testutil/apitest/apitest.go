@@ -182,6 +182,18 @@ func (c *Client) Get(path string) Response {
 	return c.do(http.MethodGet, path, nil)
 }
 
+// Put sends a PUT request.
+func (c *Client) Put(path string, body any) Response {
+	c.api.t.Helper()
+	return c.do(http.MethodPut, path, body)
+}
+
+// Delete sends a DELETE request.
+func (c *Client) Delete(path string) Response {
+	c.api.t.Helper()
+	return c.do(http.MethodDelete, path, nil)
+}
+
 // postWithOrigin posts to an absolute URL with an exact Origin header, which
 // is how a cross-site request is simulated. An empty origin sends none.
 func (c *Client) PostWithOrigin(url string, body any, origin string) Response {
