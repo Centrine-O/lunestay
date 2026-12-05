@@ -31,3 +31,9 @@ WHERE listing_id = @listing_id AND is_cover = true;
 UPDATE listing_photos
 SET sort_order = @sort_order, is_cover = @is_cover
 WHERE id = @id AND listing_id = @listing_id;
+
+-- name: ListCoverPhotos :many
+-- The covers of several listings at once, for the host's list of places. One
+-- query rather than one per row.
+SELECT listing_id, url FROM listing_photos
+WHERE listing_id = ANY(@listing_ids::bigint[]) AND is_cover = true;

@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Centrine-O/lunestay/apps/backend/internal/db/sqlc"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/httpx"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/storage"
 )
 
@@ -181,26 +183,71 @@ func (s *Service) ReorderPhotos(ctx context.Context, listingID, hostID int64, ph
 }
 
 // DeletePhoto removes a photo from a listing, and its bytes from storage.
+//
+// Removing one closes the gap behind it: positions are renumbered and the
+// first remaining photo becomes the cover. A listing with photos and no cover
+// would show a guest a grey rectangle, and a gap in the order would hand the
+// next upload a position another photo already holds.
 func (s *Service) DeletePhoto(ctx context.Context, listingID, hostID, photoID int64) error {
-	if _, err := s.Get(ctx, listingID, hostID); err != nil {
+	listing, err := s.Get(ctx, listingID, hostID)
+	if err != nil {
 		return err
 	}
 
-	photo, err := s.q.DeleteListingPhoto(ctx, sqlc.DeleteListingPhotoParams{
-		ID: photoID, ListingID: listingID,
+	var key string
+	err = s.inTx(ctx, func(q *sqlc.Queries) error {
+		photo, err := q.DeleteListingPhoto(ctx, sqlc.DeleteListingPhotoParams{
+			ID: photoID, ListingID: listingID,
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return fmt.Errorf("delete photo: %w", err)
+		}
+		key = photo.Key
+
+		if err := renumberPhotos(ctx, q, listingID); err != nil {
+			return err
+		}
+		// Deleting the last photo of a live listing is refused, as publishing
+		// without one would be.
+		return s.gateIfLive(ctx, q, listing)
 	})
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		return fmt.Errorf("delete photo: %w", err)
+		return err
 	}
 
-	// The row is gone, which is what matters. Bytes left behind are rubbish,
-	// not a correctness problem, so a storage failure here is logged by the
-	// caller rather than failing the request.
-	if err := s.store.Delete(ctx, photo.Key); err != nil {
-		return fmt.Errorf("delete photo bytes: %w", err)
+	// The row is gone, which is what the host asked for. Bytes left behind are
+	// rubbish, not a correctness problem, so a storage failure here is logged
+	// rather than reported as a failed delete.
+	if err := s.store.Delete(ctx, key); err != nil {
+		httpx.LoggerFrom(ctx).Error("deleting photo bytes failed",
+			slog.String("error", err.Error()), slog.String("key", key))
+	}
+	return nil
+}
+
+// renumberPhotos rewrites a listing's photo positions as 0..n-1 and makes the
+// first one the cover. The covers are cleared first because the partial unique
+// index would refuse two of them mid-way through.
+func renumberPhotos(ctx context.Context, q *sqlc.Queries, listingID int64) error {
+	remaining, err := q.ListPhotosForListing(ctx, listingID)
+	if err != nil {
+		return fmt.Errorf("list photos: %w", err)
+	}
+	if err := q.ClearPhotoCovers(ctx, listingID); err != nil {
+		return fmt.Errorf("clear covers: %w", err)
+	}
+	for position, p := range remaining {
+		if _, err := q.SetPhotoPosition(ctx, sqlc.SetPhotoPositionParams{
+			ID:        p.ID,
+			ListingID: listingID,
+			SortOrder: int16(position),
+			IsCover:   position == 0,
+		}); err != nil {
+			return fmt.Errorf("set photo position: %w", err)
+		}
 	}
 	return nil
 }
@@ -247,4 +294,26 @@ func photoKey(listingID int64, ext string) (string, error) {
 		return "", fmt.Errorf("generate photo key: %w", err)
 	}
 	return fmt.Sprintf("listings/%d/%s.%s", listingID, hex.EncodeToString(raw), ext), nil
+}
+
+// CoverPhotos returns the cover photo URL of each of the given listings, for
+// the host's list of places. Listings with no photos are simply absent.
+//
+// The ids come from the caller's own listings, which is where the ownership
+// check lives: this is one query for the whole page rather than one per row.
+func (s *Service) CoverPhotos(ctx context.Context, listingIDs []int64) (map[int64]string, error) {
+	if len(listingIDs) == 0 {
+		return map[int64]string{}, nil
+	}
+
+	rows, err := s.q.ListCoverPhotos(ctx, listingIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list cover photos: %w", err)
+	}
+
+	covers := make(map[int64]string, len(rows))
+	for _, row := range rows {
+		covers[row.ListingID] = row.Url
+	}
+	return covers, nil
 }

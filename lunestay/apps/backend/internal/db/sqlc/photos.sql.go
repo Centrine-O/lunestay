@@ -125,6 +125,38 @@ func (q *Queries) InsertListingPhoto(ctx context.Context, arg InsertListingPhoto
 	return i, err
 }
 
+const listCoverPhotos = `-- name: ListCoverPhotos :many
+SELECT listing_id, url FROM listing_photos
+WHERE listing_id = ANY($1::bigint[]) AND is_cover = true
+`
+
+type ListCoverPhotosRow struct {
+	ListingID int64  `json:"listing_id"`
+	Url       string `json:"url"`
+}
+
+// The covers of several listings at once, for the host's list of places. One
+// query rather than one per row.
+func (q *Queries) ListCoverPhotos(ctx context.Context, listingIds []int64) ([]ListCoverPhotosRow, error) {
+	rows, err := q.db.Query(ctx, listCoverPhotos, listingIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCoverPhotosRow{}
+	for rows.Next() {
+		var i ListCoverPhotosRow
+		if err := rows.Scan(&i.ListingID, &i.Url); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPhotosForListing = `-- name: ListPhotosForListing :many
 SELECT id, listing_id, url, key, caption, sort_order, is_cover, created_at FROM listing_photos
 WHERE listing_id = $1

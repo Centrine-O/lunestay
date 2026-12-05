@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import type { Listing } from "@/lib/api";
-import { centsToShillings, shillingsToCents } from "@/lib/money";
+import { centsToShillings, readMoneyField } from "@/lib/money";
 import { Input } from "@/components/ui/input";
 
 import { Field } from "./field";
@@ -28,24 +28,12 @@ function MoneyField({
   function handle(value: string) {
     setText(value);
 
-    if (value.trim() === "") {
-      setProblem(undefined);
-      return;
-    }
-    if (allowZero && value.replace(/[,\s]/g, "") === "0") {
-      setProblem(undefined);
-      onCents(0);
-      return;
-    }
-
-    const cents = shillingsToCents(value);
-    if (cents === null) {
-      // Say so, and send nothing: a half-typed number is not an edit yet.
-      setProblem("Enter a whole number of shillings, above zero.");
-      return;
-    }
-    setProblem(undefined);
-    onCents(cents);
+    // readMoneyField decides what the box now means: an amount to send, a
+    // problem to say out loud, or neither. A half-typed number is not an edit
+    // yet; an emptied optional fee is an edit, to zero.
+    const { cents, problem: said } = readMoneyField(value, { allowZero: allowZero ?? false });
+    setProblem(said);
+    if (cents !== undefined) onCents(cents);
   }
 
   return (

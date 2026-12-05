@@ -42,3 +42,37 @@ export function formatKES(cents: number | null | undefined): string {
   if (cents === null || cents === undefined) return "";
   return `KES ${centsToShillings(cents)}`;
 }
+
+/**
+ * What a money field's box currently means.
+ *
+ * `cents` is there when something should be sent; `problem` is there when the
+ * host should be told. Both absent means "nothing to do yet" — which is a
+ * state, not a failure.
+ */
+export type MoneyReading = { cents?: number; problem?: string };
+
+const NOT_AN_AMOUNT = "Enter a whole number of shillings, above zero.";
+
+/**
+ * readMoneyField turns the text in a money box into what to send.
+ *
+ * Emptying an optional fee means zero, not silence. Sending nothing left the
+ * box blank and the save indicator saying "Saved" while the old amount was
+ * still stored, so a host who removed their cleaning fee found it back after
+ * a reload. A required amount has no zero to fall back to: emptying it sends
+ * nothing and the publish gate is what says it is missing.
+ */
+export function readMoneyField(
+  text: string,
+  { allowZero }: { allowZero: boolean },
+): MoneyReading {
+  const cleaned = text.replace(/[,\s]/g, "");
+
+  if (cleaned === "") return allowZero ? { cents: 0 } : {};
+  if (cleaned === "0") return allowZero ? { cents: 0 } : { problem: NOT_AN_AMOUNT };
+
+  const cents = shillingsToCents(cleaned);
+  if (cents === null) return { problem: NOT_AN_AMOUNT };
+  return { cents };
+}

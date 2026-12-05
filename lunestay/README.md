@@ -107,7 +107,7 @@ live is configuration rather than code:
 | `S3_BUCKET` | — | Required when the backend is `s3`. |
 | `S3_REGION` | — | Required when the backend is `s3`. |
 | `S3_ENDPOINT` | — | Optional, for an S3-compatible service. |
-| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | — | Optional; without them the AWS default credential chain is used. |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | — | Required when the backend is `s3`. The AWS default credential chain is not consulted. |
 
 The API serves every photo itself, from `/api/v1/photos/*`, whichever backend
 holds it: a draft's photos are visible only to its host, and that decision
