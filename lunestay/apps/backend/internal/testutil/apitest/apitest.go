@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ import (
 	"github.com/Centrine-O/lunestay/apps/backend/internal/httpx"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/mail"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/server"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/storage"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/testutil"
 )
 
@@ -87,14 +89,20 @@ func NewWithGoogle(t *testing.T, google auth.GoogleProvider) *API {
 		cfg.GoogleClientSecret = "test-client-secret"
 	}
 
+	store, err := storage.NewFilesystem(t.TempDir())
+	if err != nil {
+		t.Fatalf("photo storage: %v", err)
+	}
+
 	handler := server.New(server.Deps{
-		Config: cfg,
-		DB:     pool,
-		Redis:  rdb,
-		Mailer: mailer,
-		Log:    testLogger(),
-		Now:    c.now,
-		Google: google,
+		Config:  cfg,
+		DB:      pool,
+		Redis:   rdb,
+		Mailer:  mailer,
+		Log:     testLogger(),
+		Now:     c.now,
+		Google:  google,
+		Storage: store,
 	})
 
 	srv := httptest.NewServer(handler)
@@ -180,6 +188,57 @@ func (c *Client) Patch(path string, body any) Response {
 func (c *Client) Get(path string) Response {
 	c.api.t.Helper()
 	return c.do(http.MethodGet, path, nil)
+}
+
+// Put sends a PUT request.
+func (c *Client) Put(path string, body any) Response {
+	c.api.t.Helper()
+	return c.do(http.MethodPut, path, body)
+}
+
+// PostFile sends one file as multipart/form-data, the way a browser does.
+func (c *Client) PostFile(path, field, filename string, content []byte) Response {
+	c.api.t.Helper()
+
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile(field, filename)
+	if err != nil {
+		c.api.t.Fatalf("create form file: %v", err)
+	}
+	if _, err := part.Write(content); err != nil {
+		c.api.t.Fatalf("write form file: %v", err)
+	}
+	if err := form.Close(); err != nil {
+		c.api.t.Fatalf("close form: %v", err)
+	}
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+		c.api.server.URL+path, &body)
+	if err != nil {
+		c.api.t.Fatalf("build request: %v", err)
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("Origin", AppBaseURL)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.api.t.Fatalf("POST %s: %v", path, err)
+	}
+	defer resp.Body.Close()
+
+	raw, _ := io.ReadAll(resp.Body)
+	out := Response{Status: resp.StatusCode, Raw: string(raw), Headers: resp.Header, Cookies: resp.Cookies()}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out.Body)
+	}
+	return out
+}
+
+// Delete sends a DELETE request.
+func (c *Client) Delete(path string) Response {
+	c.api.t.Helper()
+	return c.do(http.MethodDelete, path, nil)
 }
 
 // postWithOrigin posts to an absolute URL with an exact Origin header, which

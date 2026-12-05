@@ -1,1 +1,7 @@
 apps/backend/go1.23.5.linux-amd64.tar.gz
+
+# Brainstorming mockup server scratch
+.superpowers/
+
+# Photo uploads (filesystem storage backend)
+uploads/

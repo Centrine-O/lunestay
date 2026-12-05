@@ -367,6 +367,7 @@ func (s *Service) LoadCurrentUser(ctx context.Context, id int64) (httpx.CurrentU
 		Role:          user.Role,
 		Status:        user.Status,
 		EmailVerified: user.EmailVerifiedAt != nil,
+		IsHost:        user.IsHost,
 	}, nil
 }
 

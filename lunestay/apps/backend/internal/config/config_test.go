@@ -93,3 +93,63 @@ func TestLoadTrustedProxies(t *testing.T) {
 		t.Fatal("expected an error for TRUSTED_PROXIES=bogus")
 	}
 }
+
+// Photos go to the filesystem unless told otherwise: a developer with no
+// Docker and no bucket should be able to run the whole thing.
+func TestLoadDefaultsToFilesystemStorage(t *testing.T) {
+	cfg, err := config.Load(envFrom(validEnv()))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Storage.Backend != "filesystem" {
+		t.Errorf("Backend = %q, want filesystem", cfg.Storage.Backend)
+	}
+	if cfg.Storage.Path != "./uploads" {
+		t.Errorf("Path = %q, want ./uploads", cfg.Storage.Path)
+	}
+}
+
+// A production deploy that names s3 and forgets the credentials must fail at
+// startup, not on the first upload - by which time a host has already chosen
+// a photo and watched it disappear.
+func TestLoadRequiresS3SettingsWhenBackendIsS3(t *testing.T) {
+	env := validEnv()
+	env["STORAGE_BACKEND"] = "s3"
+
+	_, err := config.Load(envFrom(env))
+	if err == nil {
+		t.Fatal("Load accepted STORAGE_BACKEND=s3 with no bucket or credentials")
+	}
+	for _, name := range []string{"S3_REGION", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error does not mention %s: %v", name, err)
+		}
+	}
+}
+
+func TestLoadAcceptsCompleteS3Settings(t *testing.T) {
+	env := validEnv()
+	env["STORAGE_BACKEND"] = "s3"
+	env["S3_REGION"] = "auto"
+	env["S3_BUCKET"] = "lunestay-photos"
+	env["S3_ACCESS_KEY_ID"] = "key"
+	env["S3_SECRET_ACCESS_KEY"] = "secret"
+	env["S3_ENDPOINT"] = "https://example.r2.cloudflarestorage.com"
+
+	cfg, err := config.Load(envFrom(env))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Storage.Bucket != "lunestay-photos" {
+		t.Errorf("Bucket = %q", cfg.Storage.Bucket)
+	}
+}
+
+func TestLoadRejectsUnknownStorageBackend(t *testing.T) {
+	env := validEnv()
+	env["STORAGE_BACKEND"] = "dropbox"
+
+	if _, err := config.Load(envFrom(env)); err == nil {
+		t.Fatal("Load accepted STORAGE_BACKEND=dropbox")
+	}
+}

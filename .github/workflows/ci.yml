@@ -41,6 +41,9 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://lunestay:lunestay@localhost:5432/lunestay_test?sslmode=disable
       TEST_REDIS_URL: redis://localhost:6379/15
+      # The photo tests write real bytes through the filesystem backend.
+      STORAGE_BACKEND: filesystem
+      STORAGE_PATH: ${{ runner.temp }}/lunestay-uploads
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -113,6 +116,9 @@ jobs:
       # Where Next proxies /api/* and where the test reads the inbox.
       API_INTERNAL_URL: http://localhost:8080
       MAIL_API_URL: http://localhost:8025
+      # Uploaded photos land on the runner's disk and go away with it.
+      STORAGE_BACKEND: filesystem
+      STORAGE_PATH: ${{ runner.temp }}/lunestay-uploads
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

@@ -36,66 +36,29 @@ type BlockedDate struct {
 	CreatedAt time.Time   `json:"created_at"`
 }
 
-type Booking struct {
-	ID           int64          `json:"id"`
-	ListingID    int64          `json:"listing_id"`
-	GuestID      int64          `json:"guest_id"`
-	CheckInDate  pgtype.Date    `json:"check_in_date"`
-	CheckOutDate pgtype.Date    `json:"check_out_date"`
-	NumGuests    int16          `json:"num_guests"`
-	TotalPrice   pgtype.Numeric `json:"total_price"`
-	Currency     string         `json:"currency"`
-	Status       string         `json:"status"`
-	CreatedAt    time.Time      `json:"created_at"`
-	UpdatedAt    time.Time      `json:"updated_at"`
-}
-
-type Conversation struct {
-	ID            int64     `json:"id"`
-	ListingID     int64     `json:"listing_id"`
-	HostID        int64     `json:"host_id"`
-	GuestID       int64     `json:"guest_id"`
-	LastMessageAt time.Time `json:"last_message_at"`
-	CreatedAt     time.Time `json:"created_at"`
-}
-
-type HostReview struct {
-	ID                  int64     `json:"id"`
-	BookingID           int64     `json:"booking_id"`
-	HostID              int64     `json:"host_id"`
-	GuestID             int64     `json:"guest_id"`
-	RatingOverall       int16     `json:"rating_overall"`
-	RatingCommunication int16     `json:"rating_communication"`
-	RatingCleanliness   int16     `json:"rating_cleanliness"`
-	RatingHouseRules    int16     `json:"rating_house_rules"`
-	Comment             string    `json:"comment"`
-	IsRecommended       bool      `json:"is_recommended"`
-	CreatedAt           time.Time `json:"created_at"`
-}
-
 type Listing struct {
-	ID              int64          `json:"id"`
-	HostID          int64          `json:"host_id"`
-	Title           string         `json:"title"`
-	Description     string         `json:"description"`
-	PropertyType    string         `json:"property_type"`
-	RoomType        string         `json:"room_type"`
-	GuestCapacity   int16          `json:"guest_capacity"`
-	Bedrooms        int16          `json:"bedrooms"`
-	Beds            int16          `json:"beds"`
-	Bathrooms       pgtype.Numeric `json:"bathrooms"`
-	PricePerNight   pgtype.Numeric `json:"price_per_night"`
-	CleaningFee     pgtype.Numeric `json:"cleaning_fee"`
-	SecurityDeposit pgtype.Numeric `json:"security_deposit"`
-	LocationLat     float64        `json:"location_lat"`
-	LocationLng     float64        `json:"location_lng"`
-	LocationAddress string         `json:"location_address"`
-	LocationCity    string         `json:"location_city"`
-	LocationCountry string         `json:"location_country"`
-	LocationGeom    interface{}    `json:"location_geom"`
-	IsActive        bool           `json:"is_active"`
-	CreatedAt       time.Time      `json:"created_at"`
-	UpdatedAt       time.Time      `json:"updated_at"`
+	ID                   int64     `json:"id"`
+	HostID               int64     `json:"host_id"`
+	Status               string    `json:"status"`
+	Title                *string   `json:"title"`
+	Description          *string   `json:"description"`
+	PropertyType         *string   `json:"property_type"`
+	RoomType             *string   `json:"room_type"`
+	GuestCapacity        *int16    `json:"guest_capacity"`
+	Bedrooms             *int16    `json:"bedrooms"`
+	Beds                 *int16    `json:"beds"`
+	Bathrooms            *float64  `json:"bathrooms"`
+	PricePerNightCents   *int64    `json:"price_per_night_cents"`
+	CleaningFeeCents     *int64    `json:"cleaning_fee_cents"`
+	SecurityDepositCents *int64    `json:"security_deposit_cents"`
+	Currency             string    `json:"currency"`
+	LocationLat          *float64  `json:"location_lat"`
+	LocationLng          *float64  `json:"location_lng"`
+	LocationAddress      *string   `json:"location_address"`
+	LocationCity         *string   `json:"location_city"`
+	LocationCountry      string    `json:"location_country"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
 }
 
 type ListingAmenity struct {
@@ -112,32 +75,6 @@ type ListingPhoto struct {
 	SortOrder int16     `json:"sort_order"`
 	IsCover   bool      `json:"is_cover"`
 	CreatedAt time.Time `json:"created_at"`
-}
-
-type ListingReview struct {
-	ID                  int64     `json:"id"`
-	ListingID           int64     `json:"listing_id"`
-	BookingID           int64     `json:"booking_id"`
-	GuestID             int64     `json:"guest_id"`
-	HostID              int64     `json:"host_id"`
-	RatingOverall       int16     `json:"rating_overall"`
-	RatingCleanliness   int16     `json:"rating_cleanliness"`
-	RatingCommunication int16     `json:"rating_communication"`
-	RatingCheckin       int16     `json:"rating_checkin"`
-	RatingLocation      int16     `json:"rating_location"`
-	RatingValue         int16     `json:"rating_value"`
-	Comment             string    `json:"comment"`
-	ResponseFromHost    *string   `json:"response_from_host"`
-	CreatedAt           time.Time `json:"created_at"`
-}
-
-type Message struct {
-	ID             int64      `json:"id"`
-	ConversationID int64      `json:"conversation_id"`
-	SenderID       int64      `json:"sender_id"`
-	Content        string     `json:"content"`
-	ReadAt         *time.Time `json:"read_at"`
-	CreatedAt      time.Time  `json:"created_at"`
 }
 
 type User struct {

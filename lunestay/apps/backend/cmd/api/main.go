@@ -24,6 +24,7 @@ import (
 	dbx "github.com/Centrine-O/lunestay/apps/backend/internal/db"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/mail"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/server"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/storage"
 )
 
 // shutdownGrace is how long in-flight requests get to finish on SIGTERM.
@@ -105,6 +106,13 @@ func serve(cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("connect to redis: %w", err)
 	}
 
+	// Photo storage: the filesystem in development, an S3-compatible bucket
+	// in production. Which one is settled here and nowhere else.
+	store, err := newStorage(ctx, cfg)
+	if err != nil {
+		return err
+	}
+
 	// Google is optional: without credentials the routes 404 and the
 	// frontend hides the button.
 	var google auth.GoogleProvider
@@ -121,13 +129,14 @@ func serve(cfg config.Config, log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: server.New(server.Deps{
-			Config: cfg,
-			DB:     pool,
-			Redis:  rdb,
-			Mailer: mail.NewSMTP(cfg.SMTP, cfg.MailFrom),
-			Log:    log,
-			Now:    time.Now,
-			Google: google,
+			Config:  cfg,
+			DB:      pool,
+			Redis:   rdb,
+			Mailer:  mail.NewSMTP(cfg.SMTP, cfg.MailFrom),
+			Log:     log,
+			Now:     time.Now,
+			Google:  google,
+			Storage: store,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -167,4 +176,28 @@ func newLogger(cfg config.Config) *slog.Logger {
 		return slog.New(slog.NewJSONHandler(os.Stdout, opts))
 	}
 	return slog.New(slog.NewTextHandler(os.Stdout, opts))
+}
+
+// newStorage builds the photo store the configuration asks for.
+func newStorage(ctx context.Context, cfg config.Config) (storage.Storage, error) {
+	switch cfg.Storage.Backend {
+	case "s3":
+		store, err := storage.NewS3(ctx, storage.S3Config{
+			Endpoint:        cfg.Storage.Endpoint,
+			Region:          cfg.Storage.Region,
+			Bucket:          cfg.Storage.Bucket,
+			AccessKeyID:     cfg.Storage.AccessKeyID,
+			SecretAccessKey: cfg.Storage.SecretAccessKey,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("configure s3 storage: %w", err)
+		}
+		return store, nil
+	default:
+		store, err := storage.NewFilesystem(cfg.Storage.Path)
+		if err != nil {
+			return nil, fmt.Errorf("configure filesystem storage: %w", err)
+		}
+		return store, nil
+	}
 }

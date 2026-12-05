@@ -1,59 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-/**
- * The inbox API. Mailpit serves these endpoints, and so does the project's
- * own cmd/devmail, so this test runs on a machine with Docker and on one
- * without.
- */
-const MAIL_API = process.env.MAIL_API_URL ?? "http://localhost:8025";
-
-type InboxMessage = { ID: string; Subject: string };
-
-/**
- * header scopes a lookup to the site header. The home page's hero links to
- * /login too, so an unscoped "Log in" link matches twice there.
- */
-function header(page: Page) {
-  return page.getByRole("banner");
-}
-
-/** uniqueEmail keeps runs from colliding with each other's accounts. */
-function uniqueEmail(): string {
-  return `e2e-${Date.now()}-${Math.floor(Math.random() * 10_000)}@example.com`;
-}
-
-/** waitForMail polls the inbox until a message for the address arrives. */
-async function waitForMail(
-  page: Page,
-  email: string,
-  timeoutMs = 15_000,
-): Promise<InboxMessage> {
-  const deadline = Date.now() + timeoutMs;
-
-  while (Date.now() < deadline) {
-    const response = await page.request.get(
-      `${MAIL_API}/api/v1/search?query=${encodeURIComponent(`to:${email}`)}`,
-    );
-    if (response.ok()) {
-      const body = (await response.json()) as { messages?: InboxMessage[] };
-      if (body.messages?.length) return body.messages[0];
-    }
-    await page.waitForTimeout(500);
-  }
-  throw new Error(`no mail arrived for ${email} within ${timeoutMs}ms`);
-}
-
-/** linkFromMail pulls the verification or reset URL out of a message. */
-async function linkFromMail(page: Page, id: string, path: string): Promise<string> {
-  const response = await page.request.get(`${MAIL_API}/api/v1/message/${id}`);
-  expect(response.ok()).toBeTruthy();
-
-  const body = (await response.json()) as { HTML?: string; Text?: string };
-  const source = `${body.HTML ?? ""}\n${body.Text ?? ""}`;
-  const match = source.match(new RegExp(`https?://[^"'\\s<]*${path}\\?token=[A-Za-z0-9_-]+`));
-  if (!match) throw new Error(`no ${path} link in message ${id}`);
-  return match[0];
-}
+import { header, linkFromMail, uniqueEmail, waitForMail } from "./helpers";
 
 test("a person can sign up, verify their email, log out and log back in", async ({ page }) => {
   const email = uniqueEmail();

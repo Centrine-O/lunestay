@@ -17,8 +17,10 @@ import (
 	"github.com/Centrine-O/lunestay/apps/backend/internal/config"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/db/sqlc"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/httpx"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/listings"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/mail"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/session"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/storage"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/users"
 )
 
@@ -32,6 +34,9 @@ type Deps struct {
 	Now    func() time.Time
 	// Google may be nil, which turns Google sign-in off.
 	Google auth.GoogleProvider
+	// Storage holds uploaded photos. It is built by the caller rather than
+	// here so a test can point it at a temporary directory.
+	Storage storage.Storage
 }
 
 // New builds the HTTP handler.
@@ -51,6 +56,7 @@ func New(d Deps) http.Handler {
 	authHandlers := auth.NewHandlers(authService, limiter, d.Config.TrustedProxies, d.Config.IsProd(), d.Google)
 	userHandlers := users.NewHandlers(queries)
 	adminHandlers := admin.NewHandlers(admin.NewService(queries, sessions))
+	listingHandlers := listings.NewHandlers(listings.NewService(queries, d.DB, d.Storage, d.Now))
 
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)
@@ -68,6 +74,7 @@ func New(d Deps) http.Handler {
 		r.Route("/auth", authHandlers.Routes)
 		userHandlers.Routes(r, httpx.RequireUser, httpx.RequireVerified)
 		adminHandlers.Routes(r, httpx.RequireAdmin)
+		listingHandlers.Routes(r, httpx.RequireUser, httpx.RequireHost)
 	})
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
