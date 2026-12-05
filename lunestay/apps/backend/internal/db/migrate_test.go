@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	dbx "github.com/Centrine-O/lunestay/apps/backend/internal/db"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/testutil"
@@ -63,6 +64,117 @@ func TestMigrateRoundTrip(t *testing.T) {
 	}
 	if reg == nil {
 		t.Fatal("auth_tokens does not exist after migrating up")
+	}
+}
+
+// The listings schema deliberately does not use PostGIS: a developer without
+// Docker cannot install it, so a phase 2 that needed it could not be tested at
+// all. Geometry arrives in phase 3, with the search that needs it.
+func TestMigrateToHeadWithoutPostGIS(t *testing.T) {
+	ctx := context.Background()
+	url := testutil.DatabaseURL(t)
+
+	head, err := dbx.LatestVersion()
+	if err != nil {
+		t.Fatalf("latest version: %v", err)
+	}
+	if err := dbx.MigrateTo(ctx, url, head); err != nil {
+		t.Fatalf("migrate to head %d: %v", head, err)
+	}
+}
+
+// insertHost adds a user to hang listings off, and returns their id.
+func insertHost(t *testing.T, pool *pgxpool.Pool, email string) int64 {
+	t.Helper()
+	var id int64
+	err := pool.QueryRow(context.Background(),
+		`INSERT INTO users (email, password_hash, first_name, last_name, is_host)
+		 VALUES ($1, 'hash', 'Ann', 'Mwangi', true) RETURNING id`, email).Scan(&id)
+	if err != nil {
+		t.Fatalf("insert host: %v", err)
+	}
+	return id
+}
+
+// A draft is a listing someone has started and not finished. The row has to
+// exist from the first keystroke - that is what stops a host losing their work
+// - so almost every column must accept NULL.
+func TestDraftListingAcceptsEmptyColumns(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.DB(t)
+	hostID := insertHost(t, pool, "draft@x.com")
+
+	var id int64
+	var status string
+	err := pool.QueryRow(ctx,
+		`INSERT INTO listings (host_id) VALUES ($1) RETURNING id, status`, hostID).
+		Scan(&id, &status)
+	if err != nil {
+		t.Fatalf("insert empty draft: %v", err)
+	}
+	if status != "draft" {
+		t.Fatalf("want a new listing to be a draft, got %q", status)
+	}
+}
+
+// The service checks completeness before publishing and names what is missing.
+// This constraint is the floor under that check: no code path, in this phase or
+// a later one, can publish something phase 3 would render broken.
+func TestPublishedListingMustBeComplete(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.DB(t)
+	hostID := insertHost(t, pool, "publish@x.com")
+
+	var id int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO listings (host_id) VALUES ($1) RETURNING id`, hostID).Scan(&id); err != nil {
+		t.Fatalf("insert draft: %v", err)
+	}
+
+	_, err := pool.Exec(ctx, `UPDATE listings SET status = 'published' WHERE id = $1`, id)
+	if code := pgErrCode(err); code != "23514" {
+		t.Fatalf("want check violation 23514 publishing an empty draft, got code %q err %v", code, err)
+	}
+
+	_, err = pool.Exec(ctx, `
+		UPDATE listings SET
+			title = 'Quiet garden cottage in Karen',
+			description = 'A calm place to work and sleep.',
+			property_type = 'house',
+			room_type = 'entire_place',
+			guest_capacity = 4,
+			location_lat = -1.3382,
+			location_lng = 36.7073,
+			location_address = '12 Marula Lane',
+			price_per_night_cents = 450000
+		WHERE id = $1`, id)
+	if err != nil {
+		t.Fatalf("fill the draft: %v", err)
+	}
+
+	if _, err := pool.Exec(ctx,
+		`UPDATE listings SET status = 'published' WHERE id = $1`, id); err != nil {
+		t.Fatalf("publish a complete listing: %v", err)
+	}
+}
+
+// Amenities are a fixed list, not host-entered: phase 3 filters on them, and
+// free text cannot be filtered.
+func TestAmenitiesAreSeeded(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.DB(t)
+
+	var total, uncategorised int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*), count(*) FILTER (WHERE category IS NULL OR btrim(category) = '')
+		FROM amenities`).Scan(&total, &uncategorised); err != nil {
+		t.Fatalf("count amenities: %v", err)
+	}
+	if total <= 10 {
+		t.Fatalf("want more than 10 seeded amenities, got %d", total)
+	}
+	if uncategorised != 0 {
+		t.Fatalf("want every amenity in a category, got %d without one", uncategorised)
 	}
 }
 

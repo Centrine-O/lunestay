@@ -17,10 +17,6 @@ import (
 	dbx "github.com/Centrine-O/lunestay/apps/backend/internal/db"
 )
 
-// authMigrationVersion is the last migration phase 1 needs. Everything after
-// it belongs to later phases and requires PostGIS.
-const authMigrationVersion int64 = 2
-
 var (
 	migrateOnce sync.Once
 	migrateErr  error
@@ -36,29 +32,12 @@ func DatabaseURL(t *testing.T) string {
 	return url
 }
 
-// TargetVersion is the highest migration the test server can actually apply.
-// Migration 003 onwards needs PostGIS; a plain Postgres (what a developer
-// without Docker has) stops at the auth migration, which is all phase 1 uses.
-func TargetVersion(t *testing.T, url string) int64 {
+// TargetVersion is the migration the test database runs at: the head of the
+// chain. No migration needs an extension beyond uuid-ossp, so there is nothing
+// left to probe for - see migration 003 on why the geometry column waits for
+// phase 3.
+func TargetVersion(t *testing.T, _ string) int64 {
 	t.Helper()
-	ctx := context.Background()
-
-	pool, err := dbx.Connect(ctx, url)
-	if err != nil {
-		t.Fatalf("connect to test database: %v", err)
-	}
-	defer pool.Close()
-
-	var available bool
-	err = pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'postgis')`).
-		Scan(&available)
-	if err != nil {
-		t.Fatalf("check for postgis: %v", err)
-	}
-	if !available {
-		return authMigrationVersion
-	}
 
 	latest, err := dbx.LatestVersion()
 	if err != nil {
@@ -92,7 +71,11 @@ func DB(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// truncateAll empties every application table, leaving goose's bookkeeping.
+// truncateAll empties every application table, leaving goose's bookkeeping and
+// the reference data migrations seed. `amenities` is a fixed list created by
+// migration 007, not something a test writes: truncating it would empty the
+// list for every test that runs after the first, and migrations do not re-run
+// within a process.
 func truncateAll(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
@@ -101,7 +84,7 @@ func truncateAll(t *testing.T, pool *pgxpool.Pool) {
 		SELECT quote_ident(tablename)
 		FROM pg_tables
 		WHERE schemaname = 'public'
-		  AND tablename NOT IN ('goose_db_version', 'spatial_ref_sys')`)
+		  AND tablename NOT IN ('goose_db_version', 'spatial_ref_sys', 'amenities')`)
 	if err != nil {
 		t.Fatalf("list tables: %v", err)
 	}
