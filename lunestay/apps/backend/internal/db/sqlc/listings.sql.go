@@ -149,3 +149,100 @@ func (q *Queries) ListListingsForHost(ctx context.Context, hostID int64) ([]List
 	}
 	return items, nil
 }
+
+const updateListing = `-- name: UpdateListing :one
+UPDATE listings SET
+    title                  = COALESCE($1, title),
+    description            = COALESCE($2, description),
+    property_type          = COALESCE($3, property_type),
+    room_type              = COALESCE($4, room_type),
+    guest_capacity         = COALESCE($5, guest_capacity),
+    bedrooms               = COALESCE($6, bedrooms),
+    beds                   = COALESCE($7, beds),
+    bathrooms              = COALESCE($8, bathrooms),
+    price_per_night_cents  = COALESCE($9, price_per_night_cents),
+    cleaning_fee_cents     = COALESCE($10, cleaning_fee_cents),
+    security_deposit_cents = COALESCE($11, security_deposit_cents),
+    location_lat           = COALESCE($12, location_lat),
+    location_lng           = COALESCE($13, location_lng),
+    location_address       = COALESCE($14, location_address),
+    location_city          = COALESCE($15, location_city)
+WHERE id = $16 AND host_id = $17
+RETURNING id, host_id, status, title, description, property_type, room_type, guest_capacity, bedrooms, beds, bathrooms, price_per_night_cents, cleaning_fee_cents, security_deposit_cents, currency, location_lat, location_lng, location_address, location_city, location_country, created_at, updated_at
+`
+
+type UpdateListingParams struct {
+	Title                *string  `json:"title"`
+	Description          *string  `json:"description"`
+	PropertyType         *string  `json:"property_type"`
+	RoomType             *string  `json:"room_type"`
+	GuestCapacity        *int16   `json:"guest_capacity"`
+	Bedrooms             *int16   `json:"bedrooms"`
+	Beds                 *int16   `json:"beds"`
+	Bathrooms            *float64 `json:"bathrooms"`
+	PricePerNightCents   *int64   `json:"price_per_night_cents"`
+	CleaningFeeCents     *int64   `json:"cleaning_fee_cents"`
+	SecurityDepositCents *int64   `json:"security_deposit_cents"`
+	LocationLat          *float64 `json:"location_lat"`
+	LocationLng          *float64 `json:"location_lng"`
+	LocationAddress      *string  `json:"location_address"`
+	LocationCity         *string  `json:"location_city"`
+	ID                   int64    `json:"id"`
+	HostID               int64    `json:"host_id"`
+}
+
+// Autosave sends one section at a time, so this must be a partial update: an
+// argument that is NULL means "not mentioned", and COALESCE keeps whatever is
+// already stored. The same pattern as UpdateProfile in users.sql.
+//
+// The consequence is that this statement cannot clear a column. Nothing in
+// phase 2 needs to - a host empties a field by typing over it - and making
+// absent and empty the same thing would lose the distinction the draft
+// completion indicators are built on.
+func (q *Queries) UpdateListing(ctx context.Context, arg UpdateListingParams) (Listing, error) {
+	row := q.db.QueryRow(ctx, updateListing,
+		arg.Title,
+		arg.Description,
+		arg.PropertyType,
+		arg.RoomType,
+		arg.GuestCapacity,
+		arg.Bedrooms,
+		arg.Beds,
+		arg.Bathrooms,
+		arg.PricePerNightCents,
+		arg.CleaningFeeCents,
+		arg.SecurityDepositCents,
+		arg.LocationLat,
+		arg.LocationLng,
+		arg.LocationAddress,
+		arg.LocationCity,
+		arg.ID,
+		arg.HostID,
+	)
+	var i Listing
+	err := row.Scan(
+		&i.ID,
+		&i.HostID,
+		&i.Status,
+		&i.Title,
+		&i.Description,
+		&i.PropertyType,
+		&i.RoomType,
+		&i.GuestCapacity,
+		&i.Bedrooms,
+		&i.Beds,
+		&i.Bathrooms,
+		&i.PricePerNightCents,
+		&i.CleaningFeeCents,
+		&i.SecurityDepositCents,
+		&i.Currency,
+		&i.LocationLat,
+		&i.LocationLng,
+		&i.LocationAddress,
+		&i.LocationCity,
+		&i.LocationCountry,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
