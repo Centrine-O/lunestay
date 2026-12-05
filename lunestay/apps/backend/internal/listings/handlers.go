@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -22,9 +23,13 @@ type Handlers struct {
 // NewHandlers builds the handler set.
 func NewHandlers(svc *Service) *Handlers { return &Handlers{svc: svc} }
 
-// Routes mounts the listing endpoints. The caller supplies the host guard, so
-// this package does not decide who may host.
-func (h *Handlers) Routes(r chi.Router, requireHost func(http.Handler) http.Handler) {
+// Routes mounts the listing endpoints. The caller supplies the guards, so this
+// package does not decide who may host.
+func (h *Handlers) Routes(r chi.Router, requireUser, requireHost func(http.Handler) http.Handler) {
+	// The editor loads the amenity list before anything has been saved, and
+	// before the person has necessarily become a host.
+	r.With(requireUser).Get("/amenities", h.listAmenities)
+
 	r.Group(func(r chi.Router) {
 		r.Use(requireHost)
 
@@ -39,6 +44,10 @@ func (h *Handlers) Routes(r chi.Router, requireHost func(http.Handler) http.Hand
 		r.Post("/listings/{id}/photos", h.addPhoto)
 		r.Patch("/listings/{id}/photos/order", h.reorderPhotos)
 		r.Delete("/listings/{id}/photos/{photoID}", h.deletePhoto)
+
+		r.Put("/listings/{id}/amenities", h.setAmenities)
+		r.Get("/listings/{id}/blocked-dates", h.blockedDates)
+		r.Put("/listings/{id}/blocked-dates", h.setBlockedDates)
 	})
 
 	// Outside the host guard: in phase 3 a guest with no account loads these,
@@ -279,7 +288,12 @@ func (h *Handlers) detail(r *http.Request, listing sqlc.Listing) DetailResponse 
 		httpx.LoggerFrom(r.Context()).Error("loading listing photos failed",
 			slog.String("error", err.Error()), slog.Int64("listing_id", listing.ID))
 	}
-	return Detail(listing, photos, nil)
+	amenities, err := h.svc.AmenityIDs(r.Context(), listing.ID)
+	if err != nil {
+		httpx.LoggerFrom(r.Context()).Error("loading listing amenities failed",
+			slog.String("error", err.Error()), slog.Int64("listing_id", listing.ID))
+	}
+	return Detail(listing, photos, amenities)
 }
 
 // listingID reads the {id} path parameter.
@@ -330,4 +344,184 @@ func apiError(err error) error {
 	default:
 		return err
 	}
+}
+
+// --- amenities and calendar ------------------------------------------------
+
+// AmenityResponse is one amenity on the fixed list.
+type AmenityResponse struct {
+	ID       int64   `json:"id"`
+	Name     string  `json:"name"`
+	Category string  `json:"category"`
+	Icon     *string `json:"icon"`
+}
+
+func (h *Handlers) listAmenities(w http.ResponseWriter, r *http.Request) {
+	all, err := h.svc.ListAmenities(r.Context())
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	out := make([]AmenityResponse, 0, len(all))
+	for _, a := range all {
+		out = append(out, AmenityResponse{ID: a.ID, Name: a.Name, Category: a.Category, Icon: a.Icon})
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"amenities": out})
+}
+
+type amenitiesInput struct {
+	AmenityIDs []int64 `json:"amenity_ids"`
+}
+
+func (h *Handlers) setAmenities(w http.ResponseWriter, r *http.Request) {
+	user, _ := httpx.UserFrom(r.Context())
+	id, err := listingID(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	var in amenitiesInput
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	if err := h.svc.SetAmenities(r.Context(), id, user.ID, in.AmenityIDs); err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+	h.writeDetail(w, r, id, user.ID)
+}
+
+// dateLayout is how a calendar date crosses the wire: a plain day, no time and
+// no zone, because that is what a calendar is about.
+const dateLayout = "2006-01-02"
+
+type blockedDatesInput struct {
+	Block   []string `json:"block"`
+	Unblock []string `json:"unblock"`
+}
+
+func (h *Handlers) blockedDates(w http.ResponseWriter, r *http.Request) {
+	user, _ := httpx.UserFrom(r.Context())
+	id, err := listingID(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	from, err := parseDate(r.URL.Query().Get("from"), "from")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	to, err := parseDate(r.URL.Query().Get("to"), "to")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	dates, err := h.svc.BlockedDates(r.Context(), id, user.ID, from, to)
+	if err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+
+	out := make([]string, 0, len(dates))
+	for _, d := range dates {
+		out = append(out, d.Format(dateLayout))
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"dates": out})
+}
+
+func (h *Handlers) setBlockedDates(w http.ResponseWriter, r *http.Request) {
+	user, _ := httpx.UserFrom(r.Context())
+	id, err := listingID(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	var in blockedDatesInput
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	block, err := parseDates(in.Block, "block")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	unblock, err := parseDates(in.Unblock, "unblock")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	if err := h.svc.SetBlockedDates(r.Context(), id, user.ID, block, unblock); err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+
+	dates, err := h.svc.BlockedDates(r.Context(), id, user.ID, earliest(block, unblock), latest(block, unblock))
+	if err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+	out := make([]string, 0, len(dates))
+	for _, d := range dates {
+		out = append(out, d.Format(dateLayout))
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"dates": out})
+}
+
+func parseDate(raw, field string) (time.Time, error) {
+	d, err := time.Parse(dateLayout, raw)
+	if err != nil {
+		return time.Time{}, httpx.ValidationError(map[string]string{
+			field: "Use a date like 2027-03-14.",
+		})
+	}
+	return d, nil
+}
+
+func parseDates(raw []string, field string) ([]time.Time, error) {
+	out := make([]time.Time, 0, len(raw))
+	for _, value := range raw {
+		d, err := parseDate(value, field)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// earliest and latest bound the range the response echoes back, so a client
+// sees the result of its own edit without a second request.
+func earliest(groups ...[]time.Time) time.Time {
+	var out time.Time
+	for _, group := range groups {
+		for _, d := range group {
+			if out.IsZero() || d.Before(out) {
+				out = d
+			}
+		}
+	}
+	return out
+}
+
+func latest(groups ...[]time.Time) time.Time {
+	var out time.Time
+	for _, group := range groups {
+		for _, d := range group {
+			if d.After(out) {
+				out = d
+			}
+		}
+	}
+	return out
 }

@@ -74,7 +74,7 @@ func New(d Deps) http.Handler {
 		r.Route("/auth", authHandlers.Routes)
 		userHandlers.Routes(r, httpx.RequireUser, httpx.RequireVerified)
 		adminHandlers.Routes(r, httpx.RequireAdmin)
-		listingHandlers.Routes(r, httpx.RequireHost)
+		listingHandlers.Routes(r, httpx.RequireUser, httpx.RequireHost)
 	})
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
