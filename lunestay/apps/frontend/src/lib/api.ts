@@ -32,6 +32,71 @@ export type PublicProfile = {
   joined_at: string;
 };
 
+/** ListingStatus mirrors the status column. There is no other visibility flag. */
+export type ListingStatus = "draft" | "published" | "unpublished";
+
+/** ListingPhoto mirrors the API's PhotoResponse. */
+export type ListingPhoto = {
+  id: number;
+  url: string;
+  caption: string | null;
+  sort_order: number;
+  is_cover: boolean;
+};
+
+/**
+ * Listing mirrors the API's DetailResponse.
+ *
+ * Almost every field is nullable, and that is the point: a draft is a listing
+ * its host has not finished, and an unanswered field is a different state from
+ * one answered with nothing.
+ */
+export type Listing = {
+  id: number;
+  status: ListingStatus;
+  title: string | null;
+  description: string | null;
+  property_type: string | null;
+  room_type: string | null;
+  guest_capacity: number | null;
+  bedrooms: number | null;
+  beds: number | null;
+  bathrooms: number | null;
+  price_per_night_cents: number | null;
+  cleaning_fee_cents: number | null;
+  security_deposit_cents: number | null;
+  currency: string;
+  location_lat: number | null;
+  location_lng: number | null;
+  location_address: string | null;
+  location_city: string | null;
+  location_country: string;
+  photos: ListingPhoto[];
+  amenity_ids: number[];
+  /** What still stands between this listing and being published. */
+  missing: Record<string, string>;
+  created_at: string;
+  updated_at: string;
+};
+
+/** ListingSummary is one row of the host's listings page. */
+export type ListingSummary = {
+  id: number;
+  status: ListingStatus;
+  title: string | null;
+  location_city: string | null;
+  cover_photo_url: string | null;
+  updated_at: string;
+};
+
+/** Amenity is one entry on the fixed, seeded list. */
+export type Amenity = {
+  id: number;
+  name: string;
+  category: string;
+  icon: string | null;
+};
+
 /** The API's error envelope. */
 type ErrorEnvelope = {
   error?: {
