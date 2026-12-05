@@ -12,16 +12,20 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/Centrine-O/lunestay/apps/backend/internal/auth"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/config"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/db/sqlc"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/httpx"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/mail"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/session"
 )
 
-// Deps is everything the router needs. Later tasks add fields as the
-// packages that provide them land.
+// Deps is everything the router needs.
 type Deps struct {
 	Config config.Config
 	DB     *pgxpool.Pool
 	Redis  *redis.Client
+	Mailer mail.Mailer
 	Log    *slog.Logger
 	Now    func() time.Time
 }
@@ -35,13 +39,30 @@ func New(d Deps) http.Handler {
 		d.Log = slog.Default()
 	}
 
+	queries := sqlc.New(d.DB)
+	sessions := session.NewStore(d.Redis, d.Now)
+	limiter := httpx.NewRateLimiter(d.Redis, d.Now)
+
+	authService := auth.NewService(queries, d.DB, sessions, d.Mailer, d.Config, d.Now)
+	authHandlers := auth.NewHandlers(authService, limiter, d.Config.TrustedProxies, d.Config.IsProd())
+
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)
 	r.Use(httpx.Logger(d.Log))
 	r.Use(httpx.Recover)
+	r.Use(httpx.LoadSession(sessions, authService.LoadCurrentUser))
 
 	r.Get("/healthz", handleHealthz)
 	r.Get("/readyz", handleReadyz(d))
+
+	r.Route("/api/v1", func(r chi.Router) {
+		// Every state-changing call must come from the app's own origin.
+		r.Use(httpx.RequireSameOrigin(d.Config.AppBaseURL))
+
+		r.Route("/auth", authHandlers.Routes)
+
+		r.With(httpx.RequireUser).Get("/me", authHandlers.Me)
+	})
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.Errorf(http.StatusNotFound, "not_found", "No such endpoint."))
