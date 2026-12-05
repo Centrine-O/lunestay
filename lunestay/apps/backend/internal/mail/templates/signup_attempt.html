@@ -1,0 +1,19 @@
+{{define "signup_attempt.html"}}<!DOCTYPE html>
+<html>
+  <body style="font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #1c1917; line-height: 1.6;">
+    <p>Hi {{.FirstName}},</p>
+
+    <p>Someone just tried to create a Lunestay account with this email address. You already have one, so we didn't make another.</p>
+
+    <p>If that was you, log in instead:</p>
+    <p>{{.AppURL}}/login</p>
+
+    <p>If you've forgotten your password, you can set a new one:</p>
+    <p>{{.Link}}</p>
+
+    <p>If it wasn't you, you can ignore this email. Nothing about your account has changed.</p>
+
+    <p>— The Lunestay team<br>{{.AppURL}}</p>
+  </body>
+</html>
+{{end}}

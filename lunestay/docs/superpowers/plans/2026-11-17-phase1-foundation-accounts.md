@@ -25,6 +25,13 @@
 - Google is optional in dev: if `GOOGLE_CLIENT_ID` is empty the Google routes return 404 `google_disabled` and the button is hidden (`GET /api/v1/auth/providers` → `{"google":bool}`).
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
+## Test Environment (user constraint, 2026-11-17)
+
+- **No Docker or system software is installed locally.** Postgres+PostGIS, Redis and Mailpit exist only as GitHub Actions service containers.
+- Locally: `go test ./...` runs unit tests; any test needing Postgres calls `testutil.DB(t)`, which `t.Skip`s when `TEST_DATABASE_URL` is unset. Redis-backed code is tested with `github.com/alicebob/miniredis/v2` (`testutil.Redis(t)` returns a client on a fresh miniredis; when `TEST_REDIS_URL` is set it uses real Redis instead).
+- Every task's "run → PASS" step means: local unit tests pass **and** after `git push origin phase1-foundation`, the CI run for that commit is green (`/tmp/claude-1000/-home-centrine-2025-projects-lunestay-lunestay/5aafbfc5-acca-41a3-99fc-b1db47e58894/scratchpad/ci-wait.sh $(git rev-parse HEAD)` (gh CLI is not installed; this polls the GitHub API)). A DB test that only skipped locally is not verified until CI is green.
+- The CI workflow (backend + frontend jobs) is created in **Task 1**; Task 13 adds the e2e job.
+
 ## Review Focus
 
 1. **Email case/whitespace:** `"  Ann@Example.COM "` signs up, then `ann@example.com` logs in and a second signup with `ANN@example.com` gets the same 202 (no duplicate row). → test in Task 7.
@@ -93,10 +100,13 @@ README.md, DEVLOG.md             (modify)
 - [ ] **Step 3:** `make up` also creates `lunestay_test` DB if missing (`docker exec lunestay-postgres psql -U lunestay -tc "SELECT 1 FROM pg_database WHERE datname='lunestay_test'" | grep -q 1 || docker exec lunestay-postgres createdb -U lunestay lunestay_test`).
 - [ ] **Step 4:** `turbo.json`: rename `pipeline` → `tasks`; add `check-types` and `test` tasks. Frontend: delete `package-lock.json`, add `"check-types": "tsc --noEmit"`; run `pnpm install` at repo root.
 - [ ] **Step 5:** `cd apps/backend && go mod init github.com/Centrine-O/lunestay/apps/backend`; move main.go to `cmd/api/`; delete the tarball and `run-migrations.sh`.
-- [ ] **Step 6: Verify** — `docker compose config -q` exits 0; `make up` then `docker compose ps` shows 4 running services; `cd apps/backend && go build ./...` succeeds; `pnpm -w turbo run build --filter frontend` succeeds.
-- [ ] **Step 7: Commit** — `chore: dev environment (mailpit, env example, Makefile, go module, pnpm)`.
+- [ ] **Step 6: Write `.github/workflows/ci.yml`** (replacing the placeholder): triggers on push to any branch + PRs to main.
+  - `backend` job (working-directory `apps/backend`): services `postgis/postgis:16-3.4` (env `POSTGRES_USER/PASSWORD=lunestay`, `POSTGRES_DB=lunestay_test`, port 5432, health check `pg_isready`), `redis:7-alpine` (6379), `axllent/mailpit` (1025, 8025); `actions/setup-go` with `go-version-file: apps/backend/go.mod`; `go vet ./...`; `go test -p 1 -race ./...` with env `TEST_DATABASE_URL=postgres://lunestay:lunestay@localhost:5432/lunestay_test?sslmode=disable`, `TEST_REDIS_URL=redis://localhost:6379/15`, `SMTP_TEST_HOST=localhost`.
+  - `frontend` job: `pnpm/action-setup` (v9), Node 22 with pnpm cache; `pnpm install --frozen-lockfile`; `pnpm --filter frontend lint`, `check-types`, `build` (add `test` once Task 10 adds Vitest).
+- [ ] **Step 7: Verify** — `docker compose config` is not run locally (no Docker). `cd apps/backend && go build ./...` succeeds; `pnpm --filter frontend build` succeeds; push branch; `/tmp/claude-1000/-home-centrine-2025-projects-lunestay-lunestay/5aafbfc5-acca-41a3-99fc-b1db47e58894/scratchpad/ci-wait.sh $(git rev-parse HEAD)` (gh CLI is not installed; this polls the GitHub API) green.
+- [ ] **Step 8: Commit** (before the push in Step 7) — `chore: dev environment, go module, pnpm, CI skeleton`.
 
-> Prerequisite: Docker must be reachable from WSL. If `docker ps` fails, stop and ask the user to enable Docker Desktop WSL integration.
+> Docker is not available locally by user choice — do not install it. Compose/Makefile targets are written for users who have Docker; CI is the verification environment.
 
 ---
 
@@ -374,6 +384,6 @@ README.md, DEVLOG.md             (modify)
   - `e2e` (needs both): services postgis, redis, mailpit; migrate; start Go API and `next start` in background; `pnpm --filter frontend exec playwright test`.
 
 - [ ] **Step 1:** Write `auth.spec.ts`; run locally with `make dev` running → PASS.
-- [ ] **Step 2:** Write CI; push branch; all three jobs green (check with `gh run watch`).
+- [ ] **Step 2:** Add the `e2e` job to the existing CI; push; all three jobs green (`/tmp/claude-1000/-home-centrine-2025-projects-lunestay-lunestay/5aafbfc5-acca-41a3-99fc-b1db47e58894/scratchpad/ci-wait.sh $(git rev-parse HEAD)` (gh CLI is not installed; this polls the GitHub API)).
 - [ ] **Step 3:** README: prerequisites (Docker with WSL integration, Go 1.23, Node 22, pnpm 9), quickstart (`cp .env.example .env && make up && make migrate && make dev`), Mailpit URL, Google OAuth setup (from Task 8), first admin (`make admin ARGS="promote --email …"`). DEVLOG: dated 2026-11-17 entry summarizing phase 1 and next phase (Listings).
 - [ ] **Step 4: Commit** — `ci: backend, frontend and e2e pipelines; docs for phase 1`.

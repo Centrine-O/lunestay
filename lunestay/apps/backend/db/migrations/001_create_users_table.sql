@@ -1,5 +1,5 @@
--- Migration 001: Create users table
--- Run with: psql -h localhost -p 5433 -U lunestay -d lunestay -f this_file.sql
+-- +goose Up
+-- Migration 001: Create users table.
 
 CREATE TABLE users (
     id              BIGSERIAL PRIMARY KEY,
@@ -15,10 +15,11 @@ CREATE TABLE users (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Index for fast lookup by email (used on login)
+-- Index for fast lookup by email (used on login).
+-- Migration 002 replaces this with a case-insensitive unique index.
 CREATE INDEX idx_users_email ON users(email);
 
--- Optional: Trigger to auto-update updated_at
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION update_updated_at_column()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -26,8 +27,14 @@ BEGIN
     RETURN NEW;
 END;
 $$ language 'plpgsql';
+-- +goose StatementEnd
 
 CREATE TRIGGER update_users_updated_at
     BEFORE UPDATE ON users
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
+
+-- +goose Down
+DROP TRIGGER IF EXISTS update_users_updated_at ON users;
+DROP TABLE IF EXISTS users;
+DROP FUNCTION IF EXISTS update_updated_at_column();
