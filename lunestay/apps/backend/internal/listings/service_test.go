@@ -10,14 +10,28 @@ import (
 
 	"github.com/Centrine-O/lunestay/apps/backend/internal/db/sqlc"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/listings"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/storage"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/testutil"
 )
 
-// newService builds a service on the test database.
+// newService builds a service on the test database, with photo storage in a
+// directory that goes away with the test.
 func newService(t *testing.T) (*listings.Service, *pgxpool.Pool) {
 	t.Helper()
+	svc, pool, _ := newServiceWithStorage(t)
+	return svc, pool
+}
+
+// newServiceWithStorage also hands back the store, for tests that check what
+// did or did not reach the disk.
+func newServiceWithStorage(t *testing.T) (*listings.Service, *pgxpool.Pool, *storage.Filesystem) {
+	t.Helper()
 	pool := testutil.DB(t)
-	return listings.NewService(sqlc.New(pool), pool, time.Now), pool
+	store, err := storage.NewFilesystem(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewFilesystem: %v", err)
+	}
+	return listings.NewService(sqlc.New(pool), pool, store, time.Now), pool, store
 }
 
 // host inserts a verified host and returns their id.

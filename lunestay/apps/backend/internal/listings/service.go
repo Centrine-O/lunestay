@@ -10,12 +10,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Centrine-O/lunestay/apps/backend/internal/db/sqlc"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/httpx"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/storage"
 )
 
 // ErrNotFound covers both "no such listing" and "not yours". Callers must not
@@ -28,17 +31,39 @@ var ErrNotADraft = errors.New("only a draft can be deleted")
 
 // Service is the listings use-case layer.
 type Service struct {
-	q    *sqlc.Queries
-	pool *pgxpool.Pool
-	now  func() time.Time
+	q     *sqlc.Queries
+	pool  *pgxpool.Pool
+	store storage.Storage
+	now   func() time.Time
 }
 
 // NewService builds the service.
-func NewService(q *sqlc.Queries, pool *pgxpool.Pool, now func() time.Time) *Service {
+func NewService(q *sqlc.Queries, pool *pgxpool.Pool, store storage.Storage, now func() time.Time) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{q: q, pool: pool, now: now}
+	return &Service{q: q, pool: pool, store: store, now: now}
+}
+
+// badOrder is the error for a photo ordering that does not name this
+// listing's photos exactly.
+func badOrder(message string) error {
+	return httpx.Errorf(http.StatusBadRequest, "bad_photo_order", message)
+}
+
+// inTx runs fn inside a transaction with its own Queries, the same helper
+// shape the auth package uses.
+func (s *Service) inTx(ctx context.Context, fn func(*sqlc.Queries) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // CreateDraft starts an empty listing for a host.

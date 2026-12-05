@@ -3,6 +3,8 @@ package listings
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -33,7 +35,131 @@ func (h *Handlers) Routes(r chi.Router, requireHost func(http.Handler) http.Hand
 		r.Delete("/listings/{id}", h.delete)
 		r.Post("/listings/{id}/publish", h.publish)
 		r.Post("/listings/{id}/unpublish", h.unpublish)
+
+		r.Post("/listings/{id}/photos", h.addPhoto)
+		r.Patch("/listings/{id}/photos/order", h.reorderPhotos)
+		r.Delete("/listings/{id}/photos/{photoID}", h.deletePhoto)
 	})
+
+	// Outside the host guard: in phase 3 a guest with no account loads these,
+	// and OpenPhoto decides who may see what.
+	r.Get("/photos/*", h.servePhoto)
+}
+
+func (h *Handlers) addPhoto(w http.ResponseWriter, r *http.Request) {
+	user, _ := httpx.UserFrom(r.Context())
+	id, err := listingID(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	// Cap what the multipart reader will buffer; the service enforces the
+	// real limit on the bytes it reads.
+	r.Body = http.MaxBytesReader(w, r.Body, MaxPhotoBytes+(1<<20))
+
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		httpx.WriteError(w, r, httpx.Errorf(http.StatusBadRequest, "no_file",
+			"Choose a photo to upload."))
+		return
+	}
+	defer file.Close()
+
+	photo, err := h.svc.AddPhoto(r.Context(), id, user.ID, header.Filename, header.Size, file)
+	if err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, PhotoResponse{
+		ID:        photo.ID,
+		URL:       photo.Url,
+		Caption:   photo.Caption,
+		SortOrder: photo.SortOrder,
+		IsCover:   photo.IsCover,
+	})
+}
+
+type reorderInput struct {
+	PhotoIDs []int64 `json:"photo_ids"`
+}
+
+func (h *Handlers) reorderPhotos(w http.ResponseWriter, r *http.Request) {
+	user, _ := httpx.UserFrom(r.Context())
+	id, err := listingID(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	var in reorderInput
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	if err := h.svc.ReorderPhotos(r.Context(), id, user.ID, in.PhotoIDs); err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+	h.writeDetail(w, r, id, user.ID)
+}
+
+func (h *Handlers) deletePhoto(w http.ResponseWriter, r *http.Request) {
+	user, _ := httpx.UserFrom(r.Context())
+	id, err := listingID(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	photoID, err := strconv.ParseInt(chi.URLParam(r, "photoID"), 10, 64)
+	if err != nil {
+		httpx.WriteError(w, r, httpx.Errorf(http.StatusNotFound, "not_found", "No such photo."))
+		return
+	}
+
+	if err := h.svc.DeletePhoto(r.Context(), id, user.ID, photoID); err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+	h.writeDetail(w, r, id, user.ID)
+}
+
+// servePhoto streams a photo's bytes. The key is everything after /photos/.
+func (h *Handlers) servePhoto(w http.ResponseWriter, r *http.Request) {
+	key := chi.URLParam(r, "*")
+
+	var viewer *int64
+	if user, ok := httpx.UserFrom(r.Context()); ok {
+		viewer = &user.ID
+	}
+
+	body, contentType, err := h.svc.OpenPhoto(r.Context(), key, viewer)
+	if err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+	defer body.Close()
+
+	w.Header().Set("Content-Type", contentType)
+	// The bytes under a key never change - a new photo gets a new key - so
+	// this is safe to cache hard. Private, because a draft's photos are.
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if _, err := io.Copy(w, body); err != nil {
+		httpx.LoggerFrom(r.Context()).Warn("photo stream interrupted",
+			slog.String("error", err.Error()))
+	}
+}
+
+// writeDetail answers with the listing as it now stands.
+func (h *Handlers) writeDetail(w http.ResponseWriter, r *http.Request, id, hostID int64) {
+	listing, err := h.svc.Get(r.Context(), id, hostID)
+	if err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, h.detail(r, listing))
 }
 
 func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
@@ -144,10 +270,16 @@ func (h *Handlers) setStatus(w http.ResponseWriter, r *http.Request,
 	httpx.WriteJSON(w, http.StatusOK, h.detail(r, listing))
 }
 
-// detail assembles the editor's view. Photos and amenities are filled in by
-// later tasks; until then a listing honestly has none.
+// detail assembles the editor's view: the listing, its photos in order, and
+// the amenities it has. A failure to read either is logged and reported as
+// none rather than failing the whole response — the editor can still be used.
 func (h *Handlers) detail(r *http.Request, listing sqlc.Listing) DetailResponse {
-	return Detail(listing, nil, nil)
+	photos, err := h.svc.Photos(r.Context(), listing.ID, listing.HostID)
+	if err != nil {
+		httpx.LoggerFrom(r.Context()).Error("loading listing photos failed",
+			slog.String("error", err.Error()), slog.Int64("listing_id", listing.ID))
+	}
+	return Detail(listing, photos, nil)
 }
 
 // listingID reads the {id} path parameter.
@@ -175,6 +307,15 @@ func apiError(err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return httpx.Errorf(http.StatusNotFound, "not_found", "No such listing.")
+	case errors.Is(err, ErrUnsupportedMedia):
+		return httpx.Errorf(http.StatusUnsupportedMediaType, "unsupported_media_type",
+			"Photos must be JPEG, PNG or WebP.")
+	case errors.Is(err, ErrFileTooLarge):
+		return httpx.Errorf(http.StatusRequestEntityTooLarge, "file_too_large",
+			"That photo is larger than 10 MB.")
+	case errors.Is(err, ErrTooManyPhotos):
+		return httpx.Errorf(http.StatusUnprocessableEntity, "too_many_photos",
+			"A listing can have 20 photos at most.")
 	case asIncomplete(err) != nil:
 		gate := asIncomplete(err)
 		return &httpx.Error{
