@@ -29,6 +29,21 @@ func TestMigrateRoundTrip(t *testing.T) {
 	if err := dbx.MigrateTo(ctx, url, target); err != nil {
 		t.Fatalf("first up: %v", err)
 	}
+
+	// This test is about the schema, not the data, and an earlier package may
+	// have left accounts behind. 002's Down refuses while Google-only accounts
+	// exist, which is deliberate - see
+	// TestMigrateDownRefusesToDeleteGoogleOnlyAccounts - so start from empty.
+	if pool, err := dbx.Connect(ctx, url); err == nil {
+		_, err = pool.Exec(ctx, `TRUNCATE users CASCADE`)
+		pool.Close()
+		if err != nil {
+			t.Fatalf("truncate users: %v", err)
+		}
+	} else {
+		t.Fatalf("connect: %v", err)
+	}
+
 	if err := dbx.MigrateDown(ctx, url, 0); err != nil {
 		t.Fatalf("down to 0: %v", err)
 	}
