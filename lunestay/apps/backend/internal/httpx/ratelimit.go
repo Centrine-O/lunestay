@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -39,7 +40,11 @@ func (l *RateLimiter) Allow(ctx context.Context, key string, limit int, window t
 
 	now := l.now()
 	windowStart := now.Truncate(window)
-	redisKey := fmt.Sprintf("rl:%s:%d", key, windowStart.Unix())
+	// The key carries caller-supplied material - an email read from an
+	// unvalidated request body - so it is hashed rather than stored. Without
+	// this, a flood of megabyte addresses chooses how much memory to spend in
+	// the Redis that also holds every live session.
+	redisKey := fmt.Sprintf("rl:%x:%d", sha256.Sum256([]byte(key)), windowStart.Unix())
 
 	pipe := l.rdb.TxPipeline()
 	count := pipe.Incr(ctx, redisKey)

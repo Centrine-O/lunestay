@@ -65,6 +65,24 @@ ALTER TABLE users
     DROP COLUMN IF EXISTS email_verified_at;
 
 -- password_hash can only go back to NOT NULL once the rows that rely on it
--- being nullable (Google-only users) are gone.
-DELETE FROM users WHERE password_hash IS NULL;
+-- being nullable (Google-only users) are gone. Deleting them is not this
+-- migration's call to make: a rollback is reached for in a hurry, and those
+-- are real accounts with real data cascading off them. Refuse, and say what
+-- the operator has to decide first.
+-- +goose StatementBegin
+DO $$
+DECLARE
+    google_only bigint;
+BEGIN
+    SELECT count(*) INTO google_only FROM users WHERE password_hash IS NULL;
+    IF google_only > 0 THEN
+        RAISE EXCEPTION
+            'refusing to roll back: % account(s) sign in with Google and have no password. '
+            'Rolling back would delete them and everything they own. '
+            'Give them passwords or delete them deliberately, then run this again.',
+            google_only;
+    END IF;
+END
+$$;
+-- +goose StatementEnd
 ALTER TABLE users ALTER COLUMN password_hash SET NOT NULL;

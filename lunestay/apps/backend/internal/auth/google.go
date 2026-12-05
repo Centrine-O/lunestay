@@ -20,6 +20,7 @@ import (
 
 	"github.com/Centrine-O/lunestay/apps/backend/internal/db/sqlc"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/httpx"
+	"unicode/utf8"
 )
 
 // GoogleIdentity is what Google tells us about a person.
@@ -200,8 +201,8 @@ func (s *Service) SignInWithGoogle(ctx context.Context, id GoogleIdentity) (int6
 		user, err := s.q.CreateUser(ctx, sqlc.CreateUserParams{
 			Email:           email,
 			GoogleSub:       &id.Sub,
-			FirstName:       firstOr(id.GivenName, "Guest"),
-			LastName:        firstOr(id.FamilyName, ""),
+			FirstName:       truncateName(firstOr(id.GivenName, "Guest")),
+			LastName:        truncateName(firstOr(id.FamilyName, "")),
 			AvatarUrl:       nilIfEmpty(id.Picture),
 			EmailVerifiedAt: &now,
 		})
@@ -401,6 +402,17 @@ func nilIfEmpty(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// truncateName trims a name to what the column holds. Our own signup form
+// refuses a longer one, but Google's answer is not ours to refuse: rejecting
+// it would lock that person out of the only sign-in they have.
+func truncateName(name string) string {
+	name = strings.TrimSpace(name)
+	if utf8.RuneCountInString(name) <= MaxNameRunes {
+		return name
+	}
+	return string([]rune(name)[:MaxNameRunes])
 }
 
 func firstOr(value, fallback string) string {

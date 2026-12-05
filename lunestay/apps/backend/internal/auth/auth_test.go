@@ -1,6 +1,8 @@
 package auth_test
 
 import (
+	"context"
+	"fmt"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/testutil/apitest"
 	"net/http"
 	"strings"
@@ -416,5 +418,96 @@ func TestProvidersReportsGoogleOff(t *testing.T) {
 	}
 	if resp.Body["google"] != false {
 		t.Errorf("google = %v, want false when no client id is configured", resp.Body["google"])
+	}
+}
+
+// Each address gets three reset mails an hour, but nothing stopped one
+// machine from walking a list of addresses and sending three to every one of
+// them. That is a mail bomb aimed at real users and at our sending
+// reputation, so the sender is limited too.
+func TestForgotPasswordIsLimitedPerSender(t *testing.T) {
+	api := apitest.New(t)
+
+	var last apitest.Response
+	for i := 0; i < 11; i++ {
+		last = api.NewClient().Post("/api/v1/auth/forgot-password",
+			map[string]any{"email": fmt.Sprintf("victim%d@example.com", i)})
+	}
+
+	if last.Status != http.StatusTooManyRequests {
+		t.Errorf("the 11th address from one sender: status = %d, want 429; body %s",
+			last.Status, last.Raw)
+	}
+	if code := last.ErrCode(); last.Status == http.StatusTooManyRequests && code != "rate_limited" {
+		t.Errorf("error code = %q, want rate_limited", code)
+	}
+}
+
+// Login and signup equalise their timing by hashing a dummy password when
+// the address is unknown. Signup had the same leak in reverse: it only ran
+// bcrypt when it was about to create a row, so a registered address answered
+// a quarter of a second sooner than a fresh one and the identical 202 gave
+// the game away.
+func TestSignupDoesNotLeakRegistrationByTiming(t *testing.T) {
+	api := apitest.New(t)
+	api.NewClient().Post("/api/v1/auth/signup", apitest.SignupPayload("ann@example.com"))
+
+	start := time.Now()
+	api.NewClient().Post("/api/v1/auth/signup", apitest.SignupPayload("ann@example.com"))
+	existing := time.Since(start)
+
+	start = time.Now()
+	api.NewClient().Post("/api/v1/auth/signup", apitest.SignupPayload("ben@example.com"))
+	fresh := time.Since(start)
+
+	// bcrypt at cost 12 is a few hundred milliseconds, so a path that skips
+	// it is unmistakable. Only the lower bound is asserted; wall-clock upper
+	// bounds would be flaky under load.
+	if existing < fresh/2 {
+		t.Errorf("a registered address answered in %v against %v for a fresh one: "+
+			"the difference is a bcrypt, and it says the address is taken", existing, fresh)
+	}
+}
+
+// A reset must not half-happen. The password was written first and the
+// sessions revoked after, so a session store that was briefly unreachable
+// left the user with a changed password, a 500 telling them it had failed,
+// and the attacker's sessions still live - the one outcome a reset exists to
+// prevent. Whatever fails, the stored password must be the old one or the
+// new one, never the new one with the revocation skipped.
+func TestResetPasswordDoesNotChangeThePasswordWhenRevocationFails(t *testing.T) {
+	api := apitest.New(t)
+	api.SignupAndVerify("ann@example.com")
+
+	api.NewClient().Post("/api/v1/auth/forgot-password", map[string]any{"email": "ann@example.com"})
+	token := api.TokenFromMail("ann@example.com")
+
+	before, err := api.Queries().GetUserByEmail(context.Background(), "ann@example.com")
+	if err != nil {
+		t.Fatalf("read user: %v", err)
+	}
+
+	// Take the session store away: every revocation will now fail.
+	if err := api.Redis.Close(); err != nil {
+		t.Fatalf("close redis: %v", err)
+	}
+
+	res := api.NewClient().Post("/api/v1/auth/reset-password",
+		map[string]any{"token": token, "password": "an entirely new password"})
+	if res.Status < 500 {
+		t.Fatalf("status = %d, want a server error when sessions cannot be revoked; body %s",
+			res.Status, res.Raw)
+	}
+
+	after, err := api.Queries().GetUserByEmail(context.Background(), "ann@example.com")
+	if err != nil {
+		t.Fatalf("re-read user: %v", err)
+	}
+	if before.PasswordHash == nil || after.PasswordHash == nil {
+		t.Fatal("the account should still have a password")
+	}
+	if *after.PasswordHash != *before.PasswordHash {
+		t.Error("the password changed even though the reset reported failure, " +
+			"so the old sessions survived a reset the user believes did not happen")
 	}
 }

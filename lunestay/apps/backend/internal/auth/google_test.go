@@ -296,3 +296,27 @@ func TestProvidersReportsGoogleOn(t *testing.T) {
 		t.Errorf("google = %v, want true when configured", resp.Body["google"])
 	}
 }
+
+// Google's names go straight into VARCHAR(100) columns. A name longer than
+// that is not a strange edge case - plenty of people have long legal names,
+// and Google will hand one over - and it turned a sign-in into a 500 and a
+// redirect to /login?error=internal_error, with no way for that person to
+// ever get in.
+func TestGoogleAcceptsAVeryLongName(t *testing.T) {
+	long := strings.Repeat("Nyambura ", 40) // well past 100 characters
+	api := apitest.NewWithGoogle(t, &fakeGoogle{identity: auth.GoogleIdentity{
+		Sub: "google-sub-long", Email: "long@example.com", EmailVerified: true,
+		GivenName: long, FamilyName: long,
+	}})
+
+	resp := googleSignIn(t, api.NewClient(), "")
+	if resp.Status != http.StatusFound {
+		t.Fatalf("callback status = %d, want 302; body %s", resp.Status, resp.Raw)
+	}
+	if got := resp.Headers.Get("Location"); got != apitest.AppBaseURL+"/" {
+		t.Errorf("Location = %q, want the signed-in home page", got)
+	}
+	if n := api.CountUsers(); n != 1 {
+		t.Errorf("want 1 user, got %d", n)
+	}
+}

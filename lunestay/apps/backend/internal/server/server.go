@@ -56,7 +56,7 @@ func New(d Deps) http.Handler {
 	r.Use(httpx.RequestID)
 	r.Use(httpx.Logger(d.Log))
 	r.Use(httpx.Recover)
-	r.Use(httpx.LoadSession(sessions, authService.LoadCurrentUser))
+	r.Use(httpx.LoadSession(sessions, authService.LoadCurrentUser, d.Config.IsProd()))
 
 	r.Get("/healthz", handleHealthz)
 	r.Get("/readyz", handleReadyz(d))

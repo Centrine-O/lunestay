@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/Centrine-O/lunestay/apps/backend/internal/auth"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/config"
@@ -54,7 +55,10 @@ type API struct {
 	Mailer *mail.Memory
 	clock  *clock
 	Pool   *pgxpool.Pool
-	q      *sqlc.Queries
+	// Redis is exposed so a test can take it away mid-flow and assert on
+	// what the service does when the session store is unreachable.
+	Redis *redis.Client
+	q     *sqlc.Queries
 }
 
 // newAPI starts the real router against the real database, with Google off.
@@ -69,6 +73,7 @@ func NewWithGoogle(t *testing.T, google auth.GoogleProvider) *API {
 	t.Helper()
 
 	pool := testutil.DB(t)
+	rdb := testutil.Redis(t)
 	c := &clock{t: time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)}
 	mailer := &mail.Memory{}
 
@@ -85,7 +90,7 @@ func NewWithGoogle(t *testing.T, google auth.GoogleProvider) *API {
 	handler := server.New(server.Deps{
 		Config: cfg,
 		DB:     pool,
-		Redis:  testutil.Redis(t),
+		Redis:  rdb,
 		Mailer: mailer,
 		Log:    testLogger(),
 		Now:    c.now,
@@ -95,7 +100,7 @@ func NewWithGoogle(t *testing.T, google auth.GoogleProvider) *API {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	return &API{t: t, server: srv, Mailer: mailer, clock: c, Pool: pool, q: sqlc.New(pool)}
+	return &API{t: t, server: srv, Mailer: mailer, clock: c, Pool: pool, Redis: rdb, q: sqlc.New(pool)}
 }
 
 // client is one browser: its own cookie jar, its own session.

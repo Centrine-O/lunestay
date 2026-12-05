@@ -29,7 +29,7 @@ func protect(store *session.Store, load httpx.UserLoader, guards ...func(http.Ha
 	for i := len(guards) - 1; i >= 0; i-- {
 		h = guards[i](h)
 	}
-	return httpx.LoadSession(store, load)(h)
+	return httpx.LoadSession(store, load, false)(h)
 }
 
 func requestWithSession(t *testing.T, store *session.Store, userID int64) *http.Request {
@@ -171,5 +171,49 @@ func TestClearSessionCookie(t *testing.T) {
 	}
 	if cookies[0].Value != "" {
 		t.Errorf("value = %q, want empty", cookies[0].Value)
+	}
+}
+
+// The server slides a session's TTL on use, but the cookie carried a fixed
+// Max-Age from the moment it was issued. Someone who visits every day was
+// therefore logged out on day 30 by their own browser, while the server still
+// held a live session. The cookie has to slide with it.
+func TestLoadSessionRefreshesTheCookie(t *testing.T) {
+	ctx := context.Background()
+	rdb := testutil.Redis(t)
+
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	store := session.NewStore(rdb, func() time.Time { return now })
+
+	token, err := store.Create(ctx, 1)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	handler := httpx.LoadSession(store, loaderFor(httpx.CurrentUser{ID: 1, Status: "active"}), false)(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+	// A day later, well past the refresh interval.
+	now = now.Add(24 * time.Hour)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: httpx.SessionCookieName, Value: token})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	var refreshed *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == httpx.SessionCookieName {
+			refreshed = c
+		}
+	}
+	if refreshed == nil {
+		t.Fatal("no session cookie was re-sent, so the browser still expires it 30 days after it was first issued")
+	}
+	if refreshed.Value != token {
+		t.Errorf("the refreshed cookie changed the token")
+	}
+	if refreshed.MaxAge <= 0 {
+		t.Errorf("Max-Age = %d, want the full TTL again", refreshed.MaxAge)
 	}
 }

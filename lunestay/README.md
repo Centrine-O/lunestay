@@ -24,7 +24,7 @@ profile, become a host, and an admin CLI that can suspend an account.
 
 ```sh
 docker compose up -d                   # Postgres, Redis, Mailpit
-cp apps/backend/.env.example apps/backend/.env
+cp .env.example apps/backend/.env
 
 cd apps/backend
 go run ./cmd/api migrate               # apply every migration
@@ -41,6 +41,13 @@ mail in Mailpit at <http://localhost:8025> and click its link.
 The browser only ever talks to `http://localhost:3000`. Next proxies `/api/*`
 through to Go, so there is one origin and the session cookie stays
 first-party — which is what lets the API refuse any cross-origin write.
+
+**In production, route `/api/*` to the Go service at the edge instead**, on the
+same hostname. The single origin is what matters, not which process answers,
+and Next adds no `X-Forwarded-For`: proxying the API through it leaves the
+service unable to tell one client from another, so every rate limit collapses
+into one shared bucket. Set `TRUSTED_PROXIES` to the edge proxy's CIDR so the
+header it writes is believed — and only then.
 
 ### Without Docker
 

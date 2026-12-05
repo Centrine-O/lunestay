@@ -42,7 +42,7 @@ func UserFrom(ctx context.Context) (CurrentUser, bool) {
 // The status is read from the database on every request rather than cached in
 // the session, which is what makes suspension immediate: an attacker holding
 // a stolen cookie loses access the moment an admin acts.
-func LoadSession(store *session.Store, load UserLoader) func(http.Handler) http.Handler {
+func LoadSession(store *session.Store, load UserLoader, secure bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			cookie, err := r.Cookie(SessionCookieName)
@@ -51,7 +51,7 @@ func LoadSession(store *session.Store, load UserLoader) func(http.Handler) http.
 				return
 			}
 
-			userID, err := store.Lookup(r.Context(), cookie.Value)
+			userID, refreshed, err := store.Lookup(r.Context(), cookie.Value)
 			if err != nil {
 				if !errors.Is(err, session.ErrNotFound) {
 					LoggerFrom(r.Context()).Error("session lookup failed", slog.String("error", err.Error()))
@@ -69,6 +69,13 @@ func LoadSession(store *session.Store, load UserLoader) func(http.Handler) http.
 			if user.Status != "active" {
 				next.ServeHTTP(w, r)
 				return
+			}
+
+			// The server just slid this session's expiry; slide the
+			// browser's copy too, or a cookie issued 30 days ago expires
+			// under someone who has been using the site every day.
+			if refreshed {
+				SetSessionCookie(w, cookie.Value, secure)
 			}
 
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKeyUser, user)))

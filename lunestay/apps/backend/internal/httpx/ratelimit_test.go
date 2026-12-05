@@ -2,6 +2,7 @@ package httpx_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,5 +81,49 @@ func TestRateLimiterKeysAreIndependent(t *testing.T) {
 	}
 	if ok, _, _ := limiter.Allow(ctx, "login:ben@example.com", 1, time.Hour); !ok {
 		t.Fatal("a different key must have its own budget")
+	}
+}
+
+// A caller-supplied email reaches the limiter key before validation, and a
+// request body may be a megabyte. The key material must not reach Redis at
+// that size, or an unauthenticated flood can evict every live session.
+func TestRateLimiterBoundsKeySize(t *testing.T) {
+	ctx := context.Background()
+	rdb := testutil.Redis(t)
+	limiter := httpx.NewRateLimiter(rdb, nil)
+
+	huge := strings.Repeat("a", 900_000) + "@example.com"
+	if _, _, err := limiter.Allow(ctx, "login:"+huge, 5, time.Hour); err != nil {
+		t.Fatalf("Allow: %v", err)
+	}
+
+	keys, err := rdb.Keys(ctx, "*").Result()
+	if err != nil {
+		t.Fatalf("Keys: %v", err)
+	}
+	if len(keys) != 1 {
+		t.Fatalf("got %d keys, want 1", len(keys))
+	}
+	if len(keys[0]) > 128 {
+		t.Errorf("key is %d bytes, want at most 128: a caller must not choose how much Redis to spend", len(keys[0]))
+	}
+}
+
+// Two different long keys must still be two different buckets.
+func TestRateLimiterKeepsDistinctKeysApart(t *testing.T) {
+	ctx := context.Background()
+	limiter := httpx.NewRateLimiter(testutil.Redis(t), nil)
+
+	for i := 0; i < 3; i++ {
+		if ok, _, _ := limiter.Allow(ctx, "login:ann@example.com", 3, time.Hour); !ok {
+			t.Fatalf("attempt %d on the first key was denied", i+1)
+		}
+	}
+	ok, _, err := limiter.Allow(ctx, "login:ben@example.com", 3, time.Hour)
+	if err != nil {
+		t.Fatalf("Allow: %v", err)
+	}
+	if !ok {
+		t.Error("a different key shares a bucket with the exhausted one")
 	}
 }

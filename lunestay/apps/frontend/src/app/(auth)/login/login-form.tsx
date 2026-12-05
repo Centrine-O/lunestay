@@ -6,6 +6,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import { apiFetch } from "@/lib/api";
+import { safeNext } from "@/lib/url";
 import { applyApiError, messageForCode } from "@/lib/form";
 import { loginSchema, type LoginValues } from "@/lib/schemas";
 import { Alert } from "@/components/ui/alert";
@@ -13,12 +14,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { FieldError, Label } from "@/components/ui/label";
-
-/** safeNext keeps the post-login redirect on this site. */
-function safeNext(next: string | undefined): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//")) return "/";
-  return next;
-}
 
 export function LoginForm({
   next,

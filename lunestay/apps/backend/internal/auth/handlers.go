@@ -21,6 +21,11 @@ const (
 	signupWindow      = time.Hour
 	emailActionLimit  = 3
 	emailActionWindow = time.Hour
+	// Per address, three reset mails an hour is generous. Per sender, it has
+	// to be capped too, or one machine walks a list of addresses and sends
+	// three to each.
+	forgotIPLimit  = 10
+	forgotIPWindow = time.Hour
 )
 
 // Handlers serves the auth endpoints.
@@ -134,6 +139,10 @@ func (h *Handlers) forgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ip := httpx.ClientIP(r, h.trusted)
+	if !h.allow(w, r, "forgot-ip:"+ip.String(), forgotIPLimit, forgotIPWindow) {
+		return
+	}
 	if !h.allow(w, r, "forgot:"+NormalizeEmail(in.Email), emailActionLimit, emailActionWindow) {
 		return
 	}

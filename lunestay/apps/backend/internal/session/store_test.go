@@ -38,7 +38,7 @@ func TestCreateThenLookup(t *testing.T) {
 		t.Fatal("Create returned an empty token")
 	}
 
-	userID, err := store.Lookup(ctx, token)
+	userID, _, err := store.Lookup(ctx, token)
 	if err != nil {
 		t.Fatalf("Lookup: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestCreateThenLookup(t *testing.T) {
 func TestLookupUnknownToken(t *testing.T) {
 	store, _ := newStore(t)
 
-	_, err := store.Lookup(context.Background(), "not-a-real-token")
+	_, _, err := store.Lookup(context.Background(), "not-a-real-token")
 	if !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("want session.ErrNotFound, got %v", err)
 	}
@@ -67,7 +67,7 @@ func TestDeleteEndsTheSession(t *testing.T) {
 	if err := store.Delete(ctx, token); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if _, err := store.Lookup(ctx, token); !errors.Is(err, session.ErrNotFound) {
+	if _, _, err := store.Lookup(ctx, token); !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("want ErrNotFound after Delete, got %v", err)
 	}
 }
@@ -94,11 +94,11 @@ func TestDeleteAllForUserEndsEverySession(t *testing.T) {
 	}
 
 	for _, token := range []string{first, second} {
-		if _, err := store.Lookup(ctx, token); !errors.Is(err, session.ErrNotFound) {
+		if _, _, err := store.Lookup(ctx, token); !errors.Is(err, session.ErrNotFound) {
 			t.Errorf("session for user 9 survived DeleteAllForUser: %v", err)
 		}
 	}
-	if _, err := store.Lookup(ctx, other); err != nil {
+	if _, _, err := store.Lookup(ctx, other); err != nil {
 		t.Errorf("another user's session must survive; got %v", err)
 	}
 }
@@ -121,7 +121,7 @@ func TestLookupSlidesTTL(t *testing.T) {
 
 	// Within the hour the session is not touched...
 	c.add(30 * time.Minute)
-	if _, err := store.Lookup(ctx, token); err != nil {
+	if _, _, err := store.Lookup(ctx, token); err != nil {
 		t.Fatalf("Lookup: %v", err)
 	}
 	if ttl := rdb.TTL(ctx, key).Val(); ttl > 11*24*time.Hour {
@@ -130,7 +130,7 @@ func TestLookupSlidesTTL(t *testing.T) {
 
 	// ...but after an hour of use it is extended back to 30 days.
 	c.add(2 * time.Hour)
-	if _, err := store.Lookup(ctx, token); err != nil {
+	if _, _, err := store.Lookup(ctx, token); err != nil {
 		t.Fatalf("Lookup after 2h: %v", err)
 	}
 	ttl := rdb.TTL(ctx, key).Val()

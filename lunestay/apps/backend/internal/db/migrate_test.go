@@ -122,3 +122,60 @@ func TestAuthTokenHashUnique(t *testing.T) {
 		t.Fatalf("want unique violation 23505 for a repeated token_hash, got code %q err %v", code, err)
 	}
 }
+
+// Rolling back 002 used to delete every Google-only account without a word,
+// cascading to everything those people owned. A rollback is something an
+// operator reaches for in a hurry during a bad deploy; it must not be the
+// thing that destroys the accounts. It should refuse and say why, so the
+// operator decides what happens to those rows.
+func TestMigrateDownRefusesToDeleteGoogleOnlyAccounts(t *testing.T) {
+	ctx := context.Background()
+	url := testutil.DatabaseURL(t)
+	target := testutil.TargetVersion(t, url)
+
+	if err := dbx.MigrateTo(ctx, url, target); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+
+	pool, err := dbx.Connect(ctx, url)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO users (email, first_name, last_name, google_sub, email_verified_at)
+		VALUES ('google-only@example.com', 'Ann', 'Mwangi', 'google-sub-rollback', now())`)
+	if err != nil {
+		pool.Close()
+		t.Fatalf("insert google-only user: %v", err)
+	}
+	pool.Close()
+
+	downErr := dbx.MigrateDown(ctx, url, 1)
+
+	// Whatever happened, the account must still be there.
+	pool, err = dbx.Connect(ctx, url)
+	if err != nil {
+		t.Fatalf("reconnect: %v", err)
+	}
+	defer pool.Close()
+
+	var survived bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE email = 'google-only@example.com')`,
+	).Scan(&survived); err != nil {
+		t.Fatalf("count users: %v", err)
+	}
+
+	if downErr == nil {
+		t.Error("the rollback succeeded; it should have refused while Google-only accounts exist")
+	}
+	if !survived {
+		t.Error("the rollback deleted a real account")
+	}
+
+	// Leave the schema rollable-back again for whatever runs next.
+	if _, err := pool.Exec(ctx,
+		`DELETE FROM users WHERE email = 'google-only@example.com'`); err != nil {
+		t.Fatalf("clean up: %v", err)
+	}
+}

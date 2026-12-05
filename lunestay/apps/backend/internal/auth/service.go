@@ -31,6 +31,9 @@ const (
 	BcryptCost        = 12
 )
 
+// MaxNameRunes is what the first_name and last_name columns hold.
+const MaxNameRunes = 100
+
 // dummyHash is compared against when no account matched, so an unknown email
 // costs the same time as a wrong password and cannot be detected by timing.
 var dummyHash = mustHash("a password nobody has, used only for timing")
@@ -100,6 +103,17 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) error {
 		return httpx.ValidationError(fields)
 	}
 
+	// Hashed before the lookup, not after it, and on every path. bcrypt at
+	// this cost is a few hundred milliseconds, so hashing only when a row is
+	// about to be created made a registered address answer measurably sooner
+	// than a fresh one - the same answer either way, timed apart. This is the
+	// counterpart of the dummy hash Login compares against.
+	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), BcryptCost)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+	hashStr := string(hash)
+
 	existing, err := s.q.GetUserByEmail(ctx, email)
 	switch {
 	case err == nil:
@@ -110,12 +124,6 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) error {
 	default:
 		return fmt.Errorf("look up email: %w", err)
 	}
-
-	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), BcryptCost)
-	if err != nil {
-		return fmt.Errorf("hash password: %w", err)
-	}
-	hashStr := string(hash)
 
 	var created sqlc.User
 	var token string
@@ -306,28 +314,38 @@ func (s *Service) ResetPassword(ctx context.Context, rawToken, password string) 
 	}
 	hashStr := string(hash)
 
-	if err := s.q.SetPasswordHash(ctx, sqlc.SetPasswordHashParams{ID: userID, PasswordHash: &hashStr}); err != nil {
-		return fmt.Errorf("store password: %w", err)
-	}
-
-	// Proving the address also proves it: a reset verifies the email too.
 	user, err := s.q.GetUserByID(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("load user: %w", err)
 	}
-	if user.EmailVerifiedAt == nil {
-		if err := s.q.SetEmailVerified(ctx, sqlc.SetEmailVerifiedParams{ID: userID, VerifiedAt: now}); err != nil {
-			return fmt.Errorf("mark email verified: %w", err)
-		}
-	}
 
+	// Revoked before the new password is written, not after. A reset is how
+	// a compromised account is recovered, so the one outcome to rule out is
+	// a password that changed while the attacker's sessions survived. This
+	// order can only fail the safe way: the user is signed out everywhere
+	// and their old password still works, so they can simply try again.
 	if err := s.sessions.DeleteAllForUser(ctx, userID); err != nil {
 		return err
 	}
 
+	if err := s.q.SetPasswordHash(ctx, sqlc.SetPasswordHashParams{ID: userID, PasswordHash: &hashStr}); err != nil {
+		return fmt.Errorf("store password: %w", err)
+	}
+
+	// Past this point the reset has happened. Nothing below may turn it into
+	// an error, or the user is told to try again with a password that has
+	// already changed - and the token is spent, so they cannot.
+	// Proving the address also proves it: a reset verifies the email too.
+	if user.EmailVerifiedAt == nil {
+		if err := s.q.SetEmailVerified(ctx, sqlc.SetEmailVerifiedParams{ID: userID, VerifiedAt: now}); err != nil {
+			httpx.LoggerFrom(ctx).Error("mark email verified after reset", "error", err)
+		}
+	}
+
 	subject, html, text, err := mailer.Render("password_changed", s.mailData(user, "/forgot-password"))
 	if err != nil {
-		return err
+		httpx.LoggerFrom(ctx).Error("render password_changed mail", "error", err)
+		return nil
 	}
 	s.send(ctx, user.Email, subject, html, text)
 	return nil
@@ -433,8 +451,8 @@ func validateName(name string) error {
 	if name == "" {
 		return errors.New("This field is required.")
 	}
-	if utf8.RuneCountInString(name) > 100 {
-		return errors.New("Please keep this under 100 characters.")
+	if utf8.RuneCountInString(name) > MaxNameRunes {
+		return fmt.Errorf("Please keep this under %d characters.", MaxNameRunes)
 	}
 	return nil
 }

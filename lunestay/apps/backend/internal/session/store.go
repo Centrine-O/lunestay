@@ -78,24 +78,25 @@ func (s *Store) Create(ctx context.Context, userID int64) (string, error) {
 }
 
 // Lookup returns the session's user, sliding the TTL when the session has
-// been in use for more than an hour.
-func (s *Store) Lookup(ctx context.Context, token string) (int64, error) {
+// been in use for more than an hour. refreshed reports whether it did, so the
+// caller can slide the browser's copy of the expiry by the same amount.
+func (s *Store) Lookup(ctx context.Context, token string) (userID int64, refreshed bool, err error) {
 	if token == "" {
-		return 0, ErrNotFound
+		return 0, false, ErrNotFound
 	}
 	key := sessionKey(token)
 
 	values, err := s.rdb.HGetAll(ctx, key).Result()
 	if err != nil {
-		return 0, fmt.Errorf("read session: %w", err)
+		return 0, false, fmt.Errorf("read session: %w", err)
 	}
 	if len(values) == 0 {
-		return 0, ErrNotFound
+		return 0, false, ErrNotFound
 	}
 
-	userID, err := strconv.ParseInt(values[fieldUserID], 10, 64)
+	userID, err = strconv.ParseInt(values[fieldUserID], 10, 64)
 	if err != nil {
-		return 0, ErrNotFound
+		return 0, false, ErrNotFound
 	}
 
 	now := s.now().UTC()
@@ -106,10 +107,11 @@ func (s *Store) Lookup(ctx context.Context, token string) (int64, error) {
 		pipe.Expire(ctx, key, TTL)
 		pipe.Expire(ctx, userKey(userID), TTL)
 		if _, err := pipe.Exec(ctx); err != nil {
-			return 0, fmt.Errorf("refresh session: %w", err)
+			return 0, false, fmt.Errorf("refresh session: %w", err)
 		}
+		refreshed = true
 	}
-	return userID, nil
+	return userID, refreshed, nil
 }
 
 // Delete ends one session — what logout does.
