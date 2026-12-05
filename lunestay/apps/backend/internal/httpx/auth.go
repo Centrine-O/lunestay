@@ -21,6 +21,7 @@ type CurrentUser struct {
 	Role          string
 	Status        string
 	EmailVerified bool
+	IsHost        bool
 }
 
 // IsAdmin reports whether the user may use the admin endpoints.
@@ -121,6 +122,33 @@ func RequireAdmin(next http.Handler) http.Handler {
 		}
 		if !user.IsAdmin() {
 			WriteError(w, r, Errorf(http.StatusForbidden, "forbidden", "You do not have access to this."))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RequireHost rejects everyone who cannot own a listing.
+//
+// Verification is checked before the host flag on purpose. Becoming a host
+// already demands a verified email, so an unverified host is someone whose
+// address stopped being verified - telling them "become a host first" would
+// send them to a button they have already pressed.
+func RequireHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, ok := UserFrom(r.Context())
+		if !ok {
+			WriteError(w, r, Errorf(http.StatusUnauthorized, "unauthenticated", "Please log in."))
+			return
+		}
+		if !user.EmailVerified {
+			WriteError(w, r, Errorf(http.StatusForbidden, "email_not_verified",
+				"Please verify your email address first."))
+			return
+		}
+		if !user.IsHost {
+			WriteError(w, r, Errorf(http.StatusForbidden, "not_a_host",
+				"You need to become a host first."))
 			return
 		}
 		next.ServeHTTP(w, r)

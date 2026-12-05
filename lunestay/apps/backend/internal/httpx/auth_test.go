@@ -129,6 +129,75 @@ func TestRequireAdmin(t *testing.T) {
 	}
 }
 
+func TestRequireHostRejectsAnonymous(t *testing.T) {
+	store := session.NewStore(testutil.Redis(t), time.Now)
+	host := httpx.CurrentUser{ID: 6, Role: "user", Status: "active", EmailVerified: true, IsHost: true}
+
+	h := protect(store, loaderFor(host), httpx.RequireHost)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/listings", nil))
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "unauthenticated") {
+		t.Errorf("body should carry code unauthenticated; got %s", rec.Body.String())
+	}
+}
+
+// Becoming a host is a deliberate step someone takes on their account page.
+// Listing a place does not quietly make them one, so the refusal has to say
+// what to do about it.
+func TestRequireHostRejectsNonHost(t *testing.T) {
+	store := session.NewStore(testutil.Redis(t), time.Now)
+	guest := httpx.CurrentUser{ID: 7, Role: "user", Status: "active", EmailVerified: true, IsHost: false}
+
+	h := protect(store, loaderFor(guest), httpx.RequireHost)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, requestWithSession(t, store, 7))
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 for a non-host", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "not_a_host") {
+		t.Errorf("body should carry code not_a_host; got %s", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "You need to become a host first.") {
+		t.Errorf("body should say what to do; got %s", rec.Body.String())
+	}
+}
+
+// An unverified host is told to verify, not that they are not a host: the
+// first is actionable and the second is a lie.
+func TestRequireHostRejectsUnverifiedHost(t *testing.T) {
+	store := session.NewStore(testutil.Redis(t), time.Now)
+	unverified := httpx.CurrentUser{ID: 8, Role: "user", Status: "active", EmailVerified: false, IsHost: true}
+
+	h := protect(store, loaderFor(unverified), httpx.RequireHost)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, requestWithSession(t, store, 8))
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "email_not_verified") {
+		t.Errorf("body should carry code email_not_verified; got %s", rec.Body.String())
+	}
+}
+
+func TestRequireHostAllowsVerifiedHost(t *testing.T) {
+	store := session.NewStore(testutil.Redis(t), time.Now)
+	host := httpx.CurrentUser{ID: 9, Role: "user", Status: "active", EmailVerified: true, IsHost: true}
+
+	h := protect(store, loaderFor(host), httpx.RequireHost)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, requestWithSession(t, store, 9))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestSessionCookieAttributes(t *testing.T) {
 	rec := httptest.NewRecorder()
 	httpx.SetSessionCookie(rec, "token-value", true)
