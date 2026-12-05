@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"github.com/Centrine-O/lunestay/apps/backend/internal/testutil/apitest"
 	"net/http"
 	"strings"
 	"testing"
@@ -8,30 +9,30 @@ import (
 )
 
 func TestSignupNewThenVerifyLogsIn(t *testing.T) {
-	api := newAPI(t)
-	c := api.newClient()
+	api := apitest.New(t)
+	c := api.NewClient()
 
-	resp := c.post("/api/v1/auth/signup", signupPayload("ann@example.com"))
+	resp := c.Post("/api/v1/auth/signup", apitest.SignupPayload("ann@example.com"))
 	if resp.Status != http.StatusAccepted {
 		t.Fatalf("signup status = %d, want 202; body %s", resp.Status, resp.Raw)
 	}
 	if got := resp.Body["status"]; got != "check_email" {
 		t.Errorf("signup body status = %v, want check_email", got)
 	}
-	if resp.sessionCookie() != nil {
+	if resp.SessionCookie() != nil {
 		t.Error("signup must not log the user in")
 	}
 
-	token := api.tokenFromMail("ann@example.com")
-	resp = c.post("/api/v1/auth/verify-email", map[string]any{"token": token})
+	token := api.TokenFromMail("ann@example.com")
+	resp = c.Post("/api/v1/auth/verify-email", map[string]any{"token": token})
 	if resp.Status != http.StatusOK {
 		t.Fatalf("verify status = %d, want 200; body %s", resp.Status, resp.Raw)
 	}
-	if resp.sessionCookie() == nil {
+	if resp.SessionCookie() == nil {
 		t.Error("verifying the email should log the user in")
 	}
 
-	me := c.get("/api/v1/me")
+	me := c.Get("/api/v1/me")
 	if me.Status != http.StatusOK {
 		t.Fatalf("GET /me status = %d, want 200; body %s", me.Status, me.Raw)
 	}
@@ -49,42 +50,42 @@ func TestSignupNewThenVerifyLogsIn(t *testing.T) {
 // Review Focus 1: case and whitespace must not create a second account, and
 // must not tell a stranger whether an address is already registered.
 func TestSignupExistingEmailIsIndistinguishable(t *testing.T) {
-	api := newAPI(t)
+	api := apitest.New(t)
 
-	first := api.newClient().post("/api/v1/auth/signup", signupPayload("  Ann@Example.COM "))
+	first := api.NewClient().Post("/api/v1/auth/signup", apitest.SignupPayload("  Ann@Example.COM "))
 	if first.Status != http.StatusAccepted {
 		t.Fatalf("first signup status = %d; body %s", first.Status, first.Raw)
 	}
-	if subject := api.lastSubject("ann@example.com"); !strings.Contains(subject, "Verify") {
+	if subject := api.LastSubject("ann@example.com"); !strings.Contains(subject, "Verify") {
 		t.Errorf("first mail subject = %q, want the verification mail", subject)
 	}
 
-	second := api.newClient().post("/api/v1/auth/signup", signupPayload("ANN@example.com"))
+	second := api.NewClient().Post("/api/v1/auth/signup", apitest.SignupPayload("ANN@example.com"))
 	if second.Status != first.Status || second.Raw != first.Raw {
 		t.Errorf("a repeat signup must look identical:\n first  %d %s\n second %d %s",
 			first.Status, first.Raw, second.Status, second.Raw)
 	}
-	if n := api.countUsers(); n != 1 {
+	if n := api.CountUsers(); n != 1 {
 		t.Errorf("users table has %d rows, want 1", n)
 	}
-	if subject := api.lastSubject("ann@example.com"); !strings.Contains(subject, "tried to sign up") {
+	if subject := api.LastSubject("ann@example.com"); !strings.Contains(subject, "tried to sign up") {
 		t.Errorf("second mail subject = %q, want the signup-attempt mail", subject)
 	}
 }
 
 func TestLoginNormalizesEmail(t *testing.T) {
-	api := newAPI(t)
-	api.signupAndVerify("  Ann@Example.COM ")
+	api := apitest.New(t)
+	api.SignupAndVerify("  Ann@Example.COM ")
 
-	c := api.newClient()
-	resp := c.post("/api/v1/auth/login", map[string]any{
+	c := api.NewClient()
+	resp := c.Post("/api/v1/auth/login", map[string]any{
 		"email":    "ann@example.com",
 		"password": "correct horse battery",
 	})
 	if resp.Status != http.StatusOK {
 		t.Fatalf("login status = %d, want 200; body %s", resp.Status, resp.Raw)
 	}
-	if resp.sessionCookie() == nil {
+	if resp.SessionCookie() == nil {
 		t.Error("a successful login must set the session cookie")
 	}
 	if resp.Body["email"] != "ann@example.com" {
@@ -93,19 +94,19 @@ func TestLoginNormalizesEmail(t *testing.T) {
 }
 
 func TestLoginWrongPasswordAndUnknownEmailAreIndistinguishable(t *testing.T) {
-	api := newAPI(t)
-	api.signupAndVerify("ann@example.com")
+	api := apitest.New(t)
+	api.SignupAndVerify("ann@example.com")
 
-	wrong := api.newClient().post("/api/v1/auth/login", map[string]any{
+	wrong := api.NewClient().Post("/api/v1/auth/login", map[string]any{
 		"email":    "ann@example.com",
 		"password": "not the password",
 	})
-	unknown := api.newClient().post("/api/v1/auth/login", map[string]any{
+	unknown := api.NewClient().Post("/api/v1/auth/login", map[string]any{
 		"email":    "nobody@example.com",
 		"password": "not the password",
 	})
 
-	if wrong.Status != http.StatusUnauthorized || wrong.errCode() != "invalid_credentials" {
+	if wrong.Status != http.StatusUnauthorized || wrong.ErrCode() != "invalid_credentials" {
 		t.Errorf("wrong password: %d %s", wrong.Status, wrong.Raw)
 	}
 	if unknown.Status != wrong.Status || unknown.Raw != wrong.Raw {
@@ -117,51 +118,51 @@ func TestLoginWrongPasswordAndUnknownEmailAreIndistinguishable(t *testing.T) {
 // Review Focus 2: a verification link is good once, and not after it expires.
 func TestVerifyTokenReuseAndExpiry(t *testing.T) {
 	t.Run("reuse", func(t *testing.T) {
-		api := newAPI(t)
-		c := api.newClient()
-		c.post("/api/v1/auth/signup", signupPayload("reuse@example.com"))
-		token := api.tokenFromMail("reuse@example.com")
+		api := apitest.New(t)
+		c := api.NewClient()
+		c.Post("/api/v1/auth/signup", apitest.SignupPayload("reuse@example.com"))
+		token := api.TokenFromMail("reuse@example.com")
 
-		if resp := c.post("/api/v1/auth/verify-email", map[string]any{"token": token}); resp.Status != http.StatusOK {
+		if resp := c.Post("/api/v1/auth/verify-email", map[string]any{"token": token}); resp.Status != http.StatusOK {
 			t.Fatalf("first use: %d %s", resp.Status, resp.Raw)
 		}
-		resp := api.newClient().post("/api/v1/auth/verify-email", map[string]any{"token": token})
-		if resp.Status != http.StatusBadRequest || resp.errCode() != "invalid_token" {
+		resp := api.NewClient().Post("/api/v1/auth/verify-email", map[string]any{"token": token})
+		if resp.Status != http.StatusBadRequest || resp.ErrCode() != "invalid_token" {
 			t.Errorf("second use: %d %s, want 400 invalid_token", resp.Status, resp.Raw)
 		}
 	})
 
 	t.Run("expiry", func(t *testing.T) {
-		api := newAPI(t)
-		c := api.newClient()
-		c.post("/api/v1/auth/signup", signupPayload("expired@example.com"))
-		token := api.tokenFromMail("expired@example.com")
+		api := apitest.New(t)
+		c := api.NewClient()
+		c.Post("/api/v1/auth/signup", apitest.SignupPayload("expired@example.com"))
+		token := api.TokenFromMail("expired@example.com")
 
-		api.clock.advance(25 * time.Hour)
+		api.Advance(25 * time.Hour)
 
-		resp := c.post("/api/v1/auth/verify-email", map[string]any{"token": token})
-		if resp.Status != http.StatusBadRequest || resp.errCode() != "invalid_token" {
+		resp := c.Post("/api/v1/auth/verify-email", map[string]any{"token": token})
+		if resp.Status != http.StatusBadRequest || resp.ErrCode() != "invalid_token" {
 			t.Errorf("expired token: %d %s, want 400 invalid_token", resp.Status, resp.Raw)
 		}
 	})
 }
 
 func TestResetFlowRevokesSessions(t *testing.T) {
-	api := newAPI(t)
-	clientA := api.signupAndVerify("ann@example.com")
+	api := apitest.New(t)
+	clientA := api.SignupAndVerify("ann@example.com")
 
-	if resp := clientA.get("/api/v1/me"); resp.Status != http.StatusOK {
+	if resp := clientA.Get("/api/v1/me"); resp.Status != http.StatusOK {
 		t.Fatalf("client A should start logged in: %d", resp.Status)
 	}
 
-	if resp := api.newClient().post("/api/v1/auth/forgot-password",
+	if resp := api.NewClient().Post("/api/v1/auth/forgot-password",
 		map[string]any{"email": "ann@example.com"}); resp.Status != http.StatusAccepted {
 		t.Fatalf("forgot-password status = %d, want 202", resp.Status)
 	}
 
-	token := api.tokenFromMail("ann@example.com")
-	clientB := api.newClient()
-	resp := clientB.post("/api/v1/auth/reset-password", map[string]any{
+	token := api.TokenFromMail("ann@example.com")
+	clientB := api.NewClient()
+	resp := clientB.Post("/api/v1/auth/reset-password", map[string]any{
 		"token":    token,
 		"password": "a brand new password",
 	})
@@ -169,54 +170,54 @@ func TestResetFlowRevokesSessions(t *testing.T) {
 		t.Fatalf("reset status = %d, want 200; body %s", resp.Status, resp.Raw)
 	}
 
-	if resp := clientA.get("/api/v1/me"); resp.Status != http.StatusUnauthorized {
+	if resp := clientA.Get("/api/v1/me"); resp.Status != http.StatusUnauthorized {
 		t.Errorf("client A should be logged out after the reset; got %d", resp.Status)
 	}
 
-	old := api.newClient().post("/api/v1/auth/login", map[string]any{
+	old := api.NewClient().Post("/api/v1/auth/login", map[string]any{
 		"email": "ann@example.com", "password": "correct horse battery",
 	})
 	if old.Status != http.StatusUnauthorized {
 		t.Errorf("the old password should no longer work; got %d", old.Status)
 	}
 
-	fresh := api.newClient().post("/api/v1/auth/login", map[string]any{
+	fresh := api.NewClient().Post("/api/v1/auth/login", map[string]any{
 		"email": "ann@example.com", "password": "a brand new password",
 	})
 	if fresh.Status != http.StatusOK {
 		t.Errorf("the new password should work; got %d %s", fresh.Status, fresh.Raw)
 	}
 
-	again := api.newClient().post("/api/v1/auth/reset-password", map[string]any{
+	again := api.NewClient().Post("/api/v1/auth/reset-password", map[string]any{
 		"token": token, "password": "yet another password",
 	})
-	if again.Status != http.StatusBadRequest || again.errCode() != "invalid_token" {
+	if again.Status != http.StatusBadRequest || again.ErrCode() != "invalid_token" {
 		t.Errorf("reusing a reset token: %d %s, want 400 invalid_token", again.Status, again.Raw)
 	}
 }
 
 func TestResetTokenExpiresInAnHour(t *testing.T) {
-	api := newAPI(t)
-	api.signupAndVerify("ann@example.com")
-	api.newClient().post("/api/v1/auth/forgot-password", map[string]any{"email": "ann@example.com"})
-	token := api.tokenFromMail("ann@example.com")
+	api := apitest.New(t)
+	api.SignupAndVerify("ann@example.com")
+	api.NewClient().Post("/api/v1/auth/forgot-password", map[string]any{"email": "ann@example.com"})
+	token := api.TokenFromMail("ann@example.com")
 
-	api.clock.advance(61 * time.Minute)
+	api.Advance(61 * time.Minute)
 
-	resp := api.newClient().post("/api/v1/auth/reset-password", map[string]any{
+	resp := api.NewClient().Post("/api/v1/auth/reset-password", map[string]any{
 		"token": token, "password": "a brand new password",
 	})
-	if resp.Status != http.StatusBadRequest || resp.errCode() != "invalid_token" {
+	if resp.Status != http.StatusBadRequest || resp.ErrCode() != "invalid_token" {
 		t.Errorf("expired reset token: %d %s, want 400 invalid_token", resp.Status, resp.Raw)
 	}
 }
 
 func TestForgotPasswordDoesNotRevealAccounts(t *testing.T) {
-	api := newAPI(t)
-	api.signupAndVerify("ann@example.com")
+	api := apitest.New(t)
+	api.SignupAndVerify("ann@example.com")
 
-	known := api.newClient().post("/api/v1/auth/forgot-password", map[string]any{"email": "ann@example.com"})
-	unknown := api.newClient().post("/api/v1/auth/forgot-password", map[string]any{"email": "nobody@example.com"})
+	known := api.NewClient().Post("/api/v1/auth/forgot-password", map[string]any{"email": "ann@example.com"})
+	unknown := api.NewClient().Post("/api/v1/auth/forgot-password", map[string]any{"email": "nobody@example.com"})
 
 	if known.Status != http.StatusAccepted {
 		t.Fatalf("known email: %d %s", known.Status, known.Raw)
@@ -225,18 +226,18 @@ func TestForgotPasswordDoesNotRevealAccounts(t *testing.T) {
 		t.Errorf("an unknown email must answer identically:\n known   %d %s\n unknown %d %s",
 			known.Status, known.Raw, unknown.Status, unknown.Raw)
 	}
-	if _, sent := api.mailer.Last("nobody@example.com"); sent {
+	if _, sent := api.Mailer.Last("nobody@example.com"); sent {
 		t.Error("no mail should go to an address with no account")
 	}
 }
 
 func TestRateLimitLogin(t *testing.T) {
-	api := newAPI(t)
-	api.signupAndVerify("ann@example.com")
+	api := apitest.New(t)
+	api.SignupAndVerify("ann@example.com")
 
-	var last response
+	var last apitest.Response
 	for i := 0; i < 11; i++ {
-		last = api.newClient().post("/api/v1/auth/login", map[string]any{
+		last = api.NewClient().Post("/api/v1/auth/login", map[string]any{
 			"email": "ann@example.com", "password": "wrong password",
 		})
 	}
@@ -244,8 +245,8 @@ func TestRateLimitLogin(t *testing.T) {
 	if last.Status != http.StatusTooManyRequests {
 		t.Fatalf("the 11th attempt should be rate limited; got %d %s", last.Status, last.Raw)
 	}
-	if last.errCode() != "rate_limited" {
-		t.Errorf("code = %q, want rate_limited", last.errCode())
+	if last.ErrCode() != "rate_limited" {
+		t.Errorf("code = %q, want rate_limited", last.ErrCode())
 	}
 	if last.Headers.Get("Retry-After") == "" {
 		t.Error("a 429 must carry Retry-After")
@@ -253,69 +254,69 @@ func TestRateLimitLogin(t *testing.T) {
 }
 
 func TestPasswordRules(t *testing.T) {
-	api := newAPI(t)
+	api := apitest.New(t)
 
-	short := api.newClient().post("/api/v1/auth/signup", map[string]any{
+	short := api.NewClient().Post("/api/v1/auth/signup", map[string]any{
 		"email": "short@example.com", "password": "123456789",
 		"first_name": "Ann", "last_name": "Mwangi",
 	})
 	if short.Status != http.StatusBadRequest {
 		t.Fatalf("a 9-character password should be rejected; got %d %s", short.Status, short.Raw)
 	}
-	if short.errField("password") == "" {
+	if short.ErrField("password") == "" {
 		t.Errorf("the error should point at the password field; got %s", short.Raw)
 	}
 
-	long := api.newClient().post("/api/v1/auth/signup", map[string]any{
+	long := api.NewClient().Post("/api/v1/auth/signup", map[string]any{
 		"email": "long@example.com", "password": strings.Repeat("a", 73),
 		"first_name": "Ann", "last_name": "Mwangi",
 	})
-	if long.Status != http.StatusBadRequest || long.errCode() != "password_too_long" {
+	if long.Status != http.StatusBadRequest || long.ErrCode() != "password_too_long" {
 		t.Errorf("a 73-byte password: %d %s, want 400 password_too_long", long.Status, long.Raw)
 	}
 
-	if n := api.countUsers(); n != 0 {
+	if n := api.CountUsers(); n != 0 {
 		t.Errorf("no user should have been created; got %d", n)
 	}
 }
 
 func TestSignupValidatesNamesAndEmail(t *testing.T) {
-	api := newAPI(t)
+	api := apitest.New(t)
 
-	resp := api.newClient().post("/api/v1/auth/signup", map[string]any{
+	resp := api.NewClient().Post("/api/v1/auth/signup", map[string]any{
 		"email": "not-an-email", "password": "correct horse battery",
 		"first_name": "", "last_name": "Mwangi",
 	})
-	if resp.Status != http.StatusBadRequest || resp.errCode() != "validation_failed" {
+	if resp.Status != http.StatusBadRequest || resp.ErrCode() != "validation_failed" {
 		t.Fatalf("got %d %s, want 400 validation_failed", resp.Status, resp.Raw)
 	}
-	if resp.errField("email") == "" {
+	if resp.ErrField("email") == "" {
 		t.Errorf("expected an email field error; got %s", resp.Raw)
 	}
-	if resp.errField("first_name") == "" {
+	if resp.ErrField("first_name") == "" {
 		t.Errorf("expected a first_name field error; got %s", resp.Raw)
 	}
 }
 
 func TestSuspendedCannotLogIn(t *testing.T) {
-	api := newAPI(t)
-	api.signupAndVerify("ann@example.com")
-	api.exec(`UPDATE users SET status = 'suspended' WHERE lower(email) = 'ann@example.com'`)
+	api := apitest.New(t)
+	api.SignupAndVerify("ann@example.com")
+	api.Exec(`UPDATE users SET status = 'suspended' WHERE lower(email) = 'ann@example.com'`)
 
-	resp := api.newClient().post("/api/v1/auth/login", map[string]any{
+	resp := api.NewClient().Post("/api/v1/auth/login", map[string]any{
 		"email": "ann@example.com", "password": "correct horse battery",
 	})
-	if resp.Status != http.StatusForbidden || resp.errCode() != "account_suspended" {
+	if resp.Status != http.StatusForbidden || resp.ErrCode() != "account_suspended" {
 		t.Errorf("got %d %s, want 403 account_suspended", resp.Status, resp.Raw)
 	}
 }
 
 func TestUnverifiedUserCanStillLogIn(t *testing.T) {
-	api := newAPI(t)
-	api.newClient().post("/api/v1/auth/signup", signupPayload("unverified@example.com"))
+	api := apitest.New(t)
+	api.NewClient().Post("/api/v1/auth/signup", apitest.SignupPayload("unverified@example.com"))
 
-	c := api.newClient()
-	resp := c.post("/api/v1/auth/login", map[string]any{
+	c := api.NewClient()
+	resp := c.Post("/api/v1/auth/login", map[string]any{
 		"email": "unverified@example.com", "password": "correct horse battery",
 	})
 	if resp.Status != http.StatusOK {
@@ -327,64 +328,64 @@ func TestUnverifiedUserCanStillLogIn(t *testing.T) {
 }
 
 func TestLogoutEndsTheSession(t *testing.T) {
-	api := newAPI(t)
-	c := api.signupAndVerify("ann@example.com")
+	api := apitest.New(t)
+	c := api.SignupAndVerify("ann@example.com")
 
-	resp := c.post("/api/v1/auth/logout", nil)
+	resp := c.Post("/api/v1/auth/logout", nil)
 	if resp.Status != http.StatusOK {
 		t.Fatalf("logout status = %d, want 200; body %s", resp.Status, resp.Raw)
 	}
-	if me := c.get("/api/v1/me"); me.Status != http.StatusUnauthorized {
+	if me := c.Get("/api/v1/me"); me.Status != http.StatusUnauthorized {
 		t.Errorf("GET /me after logout = %d, want 401", me.Status)
 	}
 }
 
 func TestResendVerification(t *testing.T) {
-	api := newAPI(t)
-	c := api.newClient()
-	c.post("/api/v1/auth/signup", signupPayload("resend@example.com"))
-	c.post("/api/v1/auth/login", map[string]any{
+	api := apitest.New(t)
+	c := api.NewClient()
+	c.Post("/api/v1/auth/signup", apitest.SignupPayload("resend@example.com"))
+	c.Post("/api/v1/auth/login", map[string]any{
 		"email": "resend@example.com", "password": "correct horse battery",
 	})
 
-	firstToken := api.tokenFromMail("resend@example.com")
+	firstToken := api.TokenFromMail("resend@example.com")
 
-	resp := c.post("/api/v1/auth/resend-verification", nil)
+	resp := c.Post("/api/v1/auth/resend-verification", nil)
 	if resp.Status != http.StatusOK {
 		t.Fatalf("resend status = %d, want 200; body %s", resp.Status, resp.Raw)
 	}
-	secondToken := api.tokenFromMail("resend@example.com")
+	secondToken := api.TokenFromMail("resend@example.com")
 	if secondToken == firstToken {
 		t.Error("resending should issue a fresh token")
 	}
 
 	// Issuing a new token invalidates the old one, so an old link in an
 	// inbox cannot be used later.
-	if old := c.post("/api/v1/auth/verify-email", map[string]any{"token": firstToken}); old.Status != http.StatusBadRequest {
+	if old := c.Post("/api/v1/auth/verify-email", map[string]any{"token": firstToken}); old.Status != http.StatusBadRequest {
 		t.Errorf("the superseded token should be rejected; got %d %s", old.Status, old.Raw)
 	}
-	if fresh := c.post("/api/v1/auth/verify-email", map[string]any{"token": secondToken}); fresh.Status != http.StatusOK {
+	if fresh := c.Post("/api/v1/auth/verify-email", map[string]any{"token": secondToken}); fresh.Status != http.StatusOK {
 		t.Errorf("the fresh token should work; got %d %s", fresh.Status, fresh.Raw)
 	}
 }
 
 func TestResendVerificationOnVerifiedAccountIsANoOp(t *testing.T) {
-	api := newAPI(t)
-	c := api.signupAndVerify("ann@example.com")
+	api := apitest.New(t)
+	c := api.SignupAndVerify("ann@example.com")
 
-	before := len(api.mailer.Sent())
-	resp := c.post("/api/v1/auth/resend-verification", nil)
+	before := len(api.Mailer.Sent())
+	resp := c.Post("/api/v1/auth/resend-verification", nil)
 	if resp.Status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.Status)
 	}
-	if after := len(api.mailer.Sent()); after != before {
+	if after := len(api.Mailer.Sent()); after != before {
 		t.Errorf("no mail should be sent to an already-verified user; sent %d more", after-before)
 	}
 }
 
 func TestResendVerificationRequiresLogin(t *testing.T) {
-	api := newAPI(t)
-	resp := api.newClient().post("/api/v1/auth/resend-verification", nil)
+	api := apitest.New(t)
+	resp := api.NewClient().Post("/api/v1/auth/resend-verification", nil)
 	if resp.Status != http.StatusUnauthorized {
 		t.Errorf("status = %d, want 401", resp.Status)
 	}
@@ -392,24 +393,24 @@ func TestResendVerificationRequiresLogin(t *testing.T) {
 
 // Review Focus 5: a cross-site POST is refused before it reaches a handler.
 func TestCrossSitePostIsRejected(t *testing.T) {
-	api := newAPI(t)
-	c := api.newClient()
+	api := apitest.New(t)
+	c := api.NewClient()
 
-	req := c.api.server.URL + "/api/v1/auth/signup"
+	req := api.URL() + "/api/v1/auth/signup"
 	for _, origin := range []string{"https://evil.example", ""} {
-		resp := c.postWithOrigin(req, signupPayload("evil@example.com"), origin)
-		if resp.Status != http.StatusForbidden || resp.errCode() != "bad_origin" {
+		resp := c.PostWithOrigin(req, apitest.SignupPayload("evil@example.com"), origin)
+		if resp.Status != http.StatusForbidden || resp.ErrCode() != "bad_origin" {
 			t.Errorf("origin %q: got %d %s, want 403 bad_origin", origin, resp.Status, resp.Raw)
 		}
 	}
-	if n := api.countUsers(); n != 0 {
+	if n := api.CountUsers(); n != 0 {
 		t.Errorf("a cross-site signup must not create a user; got %d", n)
 	}
 }
 
 func TestProvidersReportsGoogleOff(t *testing.T) {
-	api := newAPI(t)
-	resp := api.newClient().get("/api/v1/auth/providers")
+	api := apitest.New(t)
+	resp := api.NewClient().Get("/api/v1/auth/providers")
 	if resp.Status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.Status)
 	}

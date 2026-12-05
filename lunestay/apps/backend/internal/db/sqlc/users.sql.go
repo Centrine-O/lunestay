@@ -257,11 +257,12 @@ const updateProfile = `-- name: UpdateProfile :one
 UPDATE users
 SET first_name = $1,
     last_name  = $2,
-    bio        = $3,
-    phone      = $4,
+    -- An empty string means "clear this", which the column stores as NULL.
+    bio        = NULLIF($3::text, ''),
+    phone      = NULLIF($4::text, ''),
     -- A changed phone number is unverified again until it is re-proven.
     phone_verified_at = CASE
-        WHEN $4::text IS DISTINCT FROM phone THEN NULL
+        WHEN NULLIF($4::text, '') IS DISTINCT FROM phone THEN NULL
         ELSE phone_verified_at
     END
 WHERE id = $5
@@ -269,11 +270,11 @@ RETURNING id, email, password_hash, first_name, last_name, phone, avatar_url, bi
 `
 
 type UpdateProfileParams struct {
-	FirstName string  `json:"first_name"`
-	LastName  string  `json:"last_name"`
-	Bio       *string `json:"bio"`
-	Phone     *string `json:"phone"`
-	ID        int64   `json:"id"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Bio       string `json:"bio"`
+	Phone     string `json:"phone"`
+	ID        int64  `json:"id"`
 }
 
 func (q *Queries) UpdateProfile(ctx context.Context, arg UpdateProfileParams) (User, error) {

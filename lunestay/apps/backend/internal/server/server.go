@@ -12,12 +12,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/Centrine-O/lunestay/apps/backend/internal/admin"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/auth"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/config"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/db/sqlc"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/httpx"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/mail"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/session"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/users"
 )
 
 // Deps is everything the router needs.
@@ -47,6 +49,8 @@ func New(d Deps) http.Handler {
 
 	authService := auth.NewService(queries, d.DB, sessions, d.Mailer, d.Config, d.Now)
 	authHandlers := auth.NewHandlers(authService, limiter, d.Config.TrustedProxies, d.Config.IsProd(), d.Google)
+	userHandlers := users.NewHandlers(queries)
+	adminHandlers := admin.NewHandlers(admin.NewService(queries, sessions))
 
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)
@@ -62,8 +66,8 @@ func New(d Deps) http.Handler {
 		r.Use(httpx.RequireSameOrigin(d.Config.AppBaseURL))
 
 		r.Route("/auth", authHandlers.Routes)
-
-		r.With(httpx.RequireUser).Get("/me", authHandlers.Me)
+		userHandlers.Routes(r, httpx.RequireUser, httpx.RequireVerified)
+		adminHandlers.Routes(r, httpx.RequireAdmin)
 	})
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {

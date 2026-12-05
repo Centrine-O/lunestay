@@ -16,11 +16,12 @@ SELECT * FROM users WHERE google_sub = $1;
 UPDATE users
 SET first_name = @first_name,
     last_name  = @last_name,
-    bio        = @bio,
-    phone      = @phone,
+    -- An empty string means "clear this", which the column stores as NULL.
+    bio        = NULLIF(@bio::text, ''),
+    phone      = NULLIF(@phone::text, ''),
     -- A changed phone number is unverified again until it is re-proven.
     phone_verified_at = CASE
-        WHEN @phone::text IS DISTINCT FROM phone THEN NULL
+        WHEN NULLIF(@phone::text, '') IS DISTINCT FROM phone THEN NULL
         ELSE phone_verified_at
     END
 WHERE id = @id

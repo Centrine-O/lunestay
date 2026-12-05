@@ -204,22 +204,6 @@ func (h *Handlers) providers(w http.ResponseWriter, _ *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"google": h.provider != nil})
 }
 
-// Me writes the current user. It lives here so Task 7's flows are complete;
-// the users package owns the richer profile endpoints.
-func (h *Handlers) Me(w http.ResponseWriter, r *http.Request) {
-	current, ok := httpx.UserFrom(r.Context())
-	if !ok {
-		httpx.WriteError(w, r, httpx.Errorf(http.StatusUnauthorized, "unauthenticated", "Please log in."))
-		return
-	}
-	user, err := h.svc.q.GetUserByID(r.Context(), current.ID)
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, users.Me(user))
-}
-
 // allow applies a rate limit, writing the 429 itself when it trips.
 func (h *Handlers) allow(w http.ResponseWriter, r *http.Request, key string, limit int, window time.Duration) bool {
 	if h.limiter == nil {
@@ -237,5 +221,4 @@ func (h *Handlers) allow(w http.ResponseWriter, r *http.Request, key string, lim
 	return true
 }
 
-// Queries exposes the service's queries to sibling packages that build on it.
 func (h *Handlers) Queries() *sqlc.Queries { return h.svc.q }

@@ -1,4 +1,4 @@
-package auth_test
+package apitest
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -26,7 +27,7 @@ import (
 	"github.com/Centrine-O/lunestay/apps/backend/internal/testutil"
 )
 
-const appBaseURL = "http://localhost:3000"
+const AppBaseURL = "http://localhost:3000"
 
 // clock is a hand-wound time source shared by the service under test.
 type clock struct {
@@ -47,24 +48,24 @@ func (c *clock) advance(d time.Duration) {
 }
 
 // api is a running server plus everything a test needs to drive it.
-type api struct {
+type API struct {
 	t      *testing.T
 	server *httptest.Server
-	mailer *mail.Memory
+	Mailer *mail.Memory
 	clock  *clock
-	pool   *pgxpool.Pool
+	Pool   *pgxpool.Pool
 	q      *sqlc.Queries
 }
 
 // newAPI starts the real router against the real database, with Google off.
-func newAPI(t *testing.T) *api {
+func New(t *testing.T) *API {
 	t.Helper()
-	return newAPIWithGoogle(t, nil)
+	return NewWithGoogle(t, nil)
 }
 
 // newAPIWithGoogle starts the router with a Google provider wired in.
 // Passing nil leaves Google unconfigured, as it is in development.
-func newAPIWithGoogle(t *testing.T, google auth.GoogleProvider) *api {
+func NewWithGoogle(t *testing.T, google auth.GoogleProvider) *API {
 	t.Helper()
 
 	pool := testutil.DB(t)
@@ -73,7 +74,7 @@ func newAPIWithGoogle(t *testing.T, google auth.GoogleProvider) *api {
 
 	cfg := config.Config{
 		Env:        "test",
-		AppBaseURL: appBaseURL,
+		AppBaseURL: AppBaseURL,
 		MailFrom:   "Lunestay <no-reply@lunestay.local>",
 	}
 	if google != nil {
@@ -86,7 +87,7 @@ func newAPIWithGoogle(t *testing.T, google auth.GoogleProvider) *api {
 		DB:     pool,
 		Redis:  testutil.Redis(t),
 		Mailer: mailer,
-		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log:    testLogger(),
 		Now:    c.now,
 		Google: google,
 	})
@@ -94,22 +95,22 @@ func newAPIWithGoogle(t *testing.T, google auth.GoogleProvider) *api {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	return &api{t: t, server: srv, mailer: mailer, clock: c, pool: pool, q: sqlc.New(pool)}
+	return &API{t: t, server: srv, Mailer: mailer, clock: c, Pool: pool, q: sqlc.New(pool)}
 }
 
 // client is one browser: its own cookie jar, its own session.
-type client struct {
-	api  *api
+type Client struct {
+	api  *API
 	http *http.Client
 }
 
-func (a *api) newClient() *client {
+func (a *API) NewClient() *Client {
 	a.t.Helper()
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		a.t.Fatalf("cookiejar: %v", err)
 	}
-	return &client{api: a, http: &http.Client{
+	return &Client{api: a, http: &http.Client{
 		Jar: jar,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -118,7 +119,7 @@ func (a *api) newClient() *client {
 }
 
 // response is a decoded API reply.
-type response struct {
+type Response struct {
 	Status  int
 	Body    map[string]any
 	Raw     string
@@ -127,7 +128,7 @@ type response struct {
 }
 
 // errCode returns the envelope's error code, or "".
-func (r response) errCode() string {
+func (r Response) ErrCode() string {
 	errObj, ok := r.Body["error"].(map[string]any)
 	if !ok {
 		return ""
@@ -137,7 +138,7 @@ func (r response) errCode() string {
 }
 
 // errField returns the message for one field of a validation error.
-func (r response) errField(name string) string {
+func (r Response) ErrField(name string) string {
 	errObj, ok := r.Body["error"].(map[string]any)
 	if !ok {
 		return ""
@@ -151,7 +152,7 @@ func (r response) errField(name string) string {
 }
 
 // sessionCookie returns the session cookie this response set, if any.
-func (r response) sessionCookie() *http.Cookie {
+func (r Response) SessionCookie() *http.Cookie {
 	for _, c := range r.Cookies {
 		if c.Name == httpx.SessionCookieName {
 			return c
@@ -160,19 +161,25 @@ func (r response) sessionCookie() *http.Cookie {
 	return nil
 }
 
-func (c *client) post(path string, body any) response {
+func (c *Client) Post(path string, body any) Response {
 	c.api.t.Helper()
 	return c.do(http.MethodPost, path, body)
 }
 
-func (c *client) get(path string) response {
+// Patch sends a PATCH request.
+func (c *Client) Patch(path string, body any) Response {
+	c.api.t.Helper()
+	return c.do(http.MethodPatch, path, body)
+}
+
+func (c *Client) Get(path string) Response {
 	c.api.t.Helper()
 	return c.do(http.MethodGet, path, nil)
 }
 
 // postWithOrigin posts to an absolute URL with an exact Origin header, which
 // is how a cross-site request is simulated. An empty origin sends none.
-func (c *client) postWithOrigin(url string, body any, origin string) response {
+func (c *Client) PostWithOrigin(url string, body any, origin string) Response {
 	c.api.t.Helper()
 
 	encoded, err := json.Marshal(body)
@@ -195,14 +202,14 @@ func (c *client) postWithOrigin(url string, body any, origin string) response {
 	defer resp.Body.Close()
 
 	raw, _ := io.ReadAll(resp.Body)
-	out := response{Status: resp.StatusCode, Raw: string(raw), Headers: resp.Header, Cookies: resp.Cookies()}
+	out := Response{Status: resp.StatusCode, Raw: string(raw), Headers: resp.Header, Cookies: resp.Cookies()}
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &out.Body)
 	}
 	return out
 }
 
-func (c *client) do(method, path string, body any) response {
+func (c *Client) do(method, path string, body any) Response {
 	c.api.t.Helper()
 
 	var reader io.Reader
@@ -222,7 +229,7 @@ func (c *client) do(method, path string, body any) response {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	// A real browser on the app's own origin sends this.
-	req.Header.Set("Origin", appBaseURL)
+	req.Header.Set("Origin", AppBaseURL)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -235,7 +242,7 @@ func (c *client) do(method, path string, body any) response {
 		c.api.t.Fatalf("read body: %v", err)
 	}
 
-	out := response{
+	out := Response{
 		Status:  resp.StatusCode,
 		Raw:     string(raw),
 		Headers: resp.Header,
@@ -247,11 +254,14 @@ func (c *client) do(method, path string, body any) response {
 	return out
 }
 
-// signupPayload is the standard new-account request.
-func signupPayload(email string) map[string]any {
+// Password is the password every test account is created with.
+const Password = "correct horse battery"
+
+// SignupPayload is the standard new-account request.
+func SignupPayload(email string) map[string]any {
 	return map[string]any{
 		"email":      email,
-		"password":   "correct horse battery",
+		"password":   Password,
 		"first_name": "Ann",
 		"last_name":  "Mwangi",
 	}
@@ -261,9 +271,9 @@ var tokenRE = regexp.MustCompile(`token=([A-Za-z0-9_\-]+)`)
 
 // tokenFromMail pulls the token out of the most recent mail to an address,
 // the same way a person clicking the link would.
-func (a *api) tokenFromMail(to string) string {
+func (a *API) TokenFromMail(to string) string {
 	a.t.Helper()
-	msg, ok := a.mailer.Last(to)
+	msg, ok := a.Mailer.Last(to)
 	if !ok {
 		a.t.Fatalf("no mail was sent to %s", to)
 	}
@@ -275,9 +285,9 @@ func (a *api) tokenFromMail(to string) string {
 }
 
 // lastSubject returns the subject of the most recent mail to an address.
-func (a *api) lastSubject(to string) string {
+func (a *API) LastSubject(to string) string {
 	a.t.Helper()
-	msg, ok := a.mailer.Last(to)
+	msg, ok := a.Mailer.Last(to)
 	if !ok {
 		a.t.Fatalf("no mail was sent to %s", to)
 	}
@@ -285,37 +295,57 @@ func (a *api) lastSubject(to string) string {
 }
 
 // countUsers returns how many rows the users table holds.
-func (a *api) countUsers() int {
+func (a *API) CountUsers() int {
 	a.t.Helper()
 	var n int
-	if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM users`).Scan(&n); err != nil {
+	if err := a.Pool.QueryRow(context.Background(), `SELECT count(*) FROM users`).Scan(&n); err != nil {
 		a.t.Fatalf("count users: %v", err)
 	}
 	return n
 }
 
 // exec runs a statement against the test database.
-func (a *api) exec(sql string, args ...any) {
+func (a *API) Exec(sql string, args ...any) {
 	a.t.Helper()
-	if _, err := a.pool.Exec(context.Background(), sql, args...); err != nil {
+	if _, err := a.Pool.Exec(context.Background(), sql, args...); err != nil {
 		a.t.Fatalf("exec %s: %v", sql, err)
 	}
 }
 
 // signupAndVerify takes an address all the way to a verified, logged-in
 // client, which most tests need as their starting point.
-func (a *api) signupAndVerify(email string) *client {
+func (a *API) SignupAndVerify(email string) *Client {
 	a.t.Helper()
 
-	c := a.newClient()
-	if resp := c.post("/api/v1/auth/signup", signupPayload(email)); resp.Status != http.StatusAccepted {
+	c := a.NewClient()
+	if resp := c.Post("/api/v1/auth/signup", SignupPayload(email)); resp.Status != http.StatusAccepted {
 		a.t.Fatalf("signup %s: status %d body %s", email, resp.Status, resp.Raw)
 	}
-	token := a.tokenFromMail(strings.TrimSpace(strings.ToLower(email)))
+	token := a.TokenFromMail(strings.TrimSpace(strings.ToLower(email)))
 
-	resp := c.post("/api/v1/auth/verify-email", map[string]any{"token": token})
+	resp := c.Post("/api/v1/auth/verify-email", map[string]any{"token": token})
 	if resp.Status != http.StatusOK {
 		a.t.Fatalf("verify %s: status %d body %s", email, resp.Status, resp.Raw)
 	}
 	return c
+}
+
+// Advance moves the server's clock forward, which is how token expiry and
+// rate-limit windows are tested without waiting.
+func (a *API) Advance(d time.Duration) { a.clock.advance(d) }
+
+// Queries gives tests type-safe access to the same database the server uses.
+func (a *API) Queries() *sqlc.Queries { return a.q }
+
+// URL returns the running server's base URL, for tests that need to build a
+// request by hand.
+func (a *API) URL() string { return a.server.URL }
+
+// testLogger discards server logs unless LUNESTAY_TEST_LOG is set, which is
+// how an unexpected 500 in a test is traced back to its cause.
+func testLogger() *slog.Logger {
+	if os.Getenv("LUNESTAY_TEST_LOG") != "" {
+		return slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
