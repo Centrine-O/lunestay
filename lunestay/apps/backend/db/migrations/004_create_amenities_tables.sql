@@ -1,4 +1,5 @@
--- Migration 003: Create amenities and listing_amenities tables
+-- +goose Up
+-- Migration 004: Create amenities and listing_amenities tables
 
 -- Master list of amenities
 CREATE TABLE amenities (
@@ -19,3 +20,7 @@ CREATE TABLE listing_amenities (
 -- Indexes for performance
 CREATE INDEX idx_listing_amenities_amenity_id ON listing_amenities(amenity_id);
 -- Note: Primary key already indexes listing_id, and FKs help with joins
+
+-- +goose Down
+DROP TABLE IF EXISTS listing_amenities;
+DROP TABLE IF EXISTS amenities;

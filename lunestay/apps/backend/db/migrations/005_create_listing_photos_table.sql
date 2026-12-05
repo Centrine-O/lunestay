@@ -1,4 +1,5 @@
--- Migration 004: Create listing_photos table
+-- +goose Up
+-- Migration 005: Create listing_photos table
 
 CREATE TABLE listing_photos (
     id          BIGSERIAL PRIMARY KEY,
@@ -19,3 +20,6 @@ CREATE INDEX idx_listing_photos_listing_id_sort_order ON listing_photos(listing_
 CREATE UNIQUE INDEX idx_listing_photos_unique_cover
     ON listing_photos (listing_id)
     WHERE is_cover = true;
+
+-- +goose Down
+DROP TABLE IF EXISTS listing_photos;

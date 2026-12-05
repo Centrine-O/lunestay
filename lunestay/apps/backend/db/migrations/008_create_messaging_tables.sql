@@ -1,4 +1,5 @@
--- Migration 007: Create conversations and messages tables
+-- +goose Up
+-- Migration 008: Create conversations and messages tables
 
 -- Conversation threads between host and guest about a listing
 CREATE TABLE conversations (
@@ -29,3 +30,7 @@ CREATE INDEX idx_conversations_last_message_at ON conversations(last_message_at 
 CREATE INDEX idx_messages_conversation_id ON messages(conversation_id);
 CREATE INDEX idx_messages_conversation_id_created_at ON messages(conversation_id, created_at);
 CREATE INDEX idx_messages_sender_id ON messages(sender_id);
+
+-- +goose Down
+DROP TABLE IF EXISTS messages;
+DROP TABLE IF EXISTS conversations;

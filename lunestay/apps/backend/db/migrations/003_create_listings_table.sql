@@ -1,5 +1,5 @@
-
--- Migration 002: Enable PostGIS and create listings table
+-- +goose Up
+-- Migration 003: Enable PostGIS and create listings table
 
 -- Enable PostGIS extension (only needs to run once)
 CREATE EXTENSION IF NOT EXISTS postgis;
@@ -47,3 +47,10 @@ CREATE TRIGGER update_listings_updated_at
     BEFORE UPDATE ON listings
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
+
+-- +goose Down
+-- The extensions are deliberately left in place: other databases in the
+-- cluster may rely on them, and dropping postgis is never what a rollback
+-- of this migration means.
+DROP TRIGGER IF EXISTS update_listings_updated_at ON listings;
+DROP TABLE IF EXISTS listings;

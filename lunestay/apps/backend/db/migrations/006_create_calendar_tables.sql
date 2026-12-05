@@ -1,4 +1,5 @@
--- Migration 005: Create blocked_dates and bookings tables
+-- +goose Up
+-- Migration 006: Create blocked_dates and bookings tables
 
 -- Dates manually blocked by the host
 CREATE TABLE blocked_dates (
@@ -37,3 +38,8 @@ CREATE TRIGGER update_bookings_updated_at
     BEFORE UPDATE ON bookings
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
+
+-- +goose Down
+DROP TRIGGER IF EXISTS update_bookings_updated_at ON bookings;
+DROP TABLE IF EXISTS bookings;
+DROP TABLE IF EXISTS blocked_dates;

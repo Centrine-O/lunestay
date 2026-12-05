@@ -1,4 +1,5 @@
--- Migration 006: Create listing_reviews and host_reviews tables
+-- +goose Up
+-- Migration 007: Create listing_reviews and host_reviews tables
 
 -- Reviews by guests about the listing and host
 CREATE TABLE listing_reviews (
@@ -42,3 +43,7 @@ CREATE INDEX idx_listing_reviews_booking_id ON listing_reviews(booking_id);
 
 CREATE INDEX idx_host_reviews_guest_id ON host_reviews(guest_id);
 CREATE INDEX idx_host_reviews_booking_id ON host_reviews(booking_id);
+
+-- +goose Down
+DROP TABLE IF EXISTS host_reviews;
+DROP TABLE IF EXISTS listing_reviews;
