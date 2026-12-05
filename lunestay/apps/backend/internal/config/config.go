@@ -16,6 +16,21 @@ type SMTPConfig struct {
 	Password string
 }
 
+// StorageConfig says where uploaded photos live.
+//
+// Backend is "filesystem" in development and in tests - the alternative,
+// MinIO, means Docker - and "s3" against any S3-compatible bucket in
+// production. The S3 fields are read only when Backend is "s3".
+type StorageConfig struct {
+	Backend         string
+	Path            string
+	Endpoint        string
+	Region          string
+	Bucket          string
+	AccessKeyID     string
+	SecretAccessKey string
+}
+
 // Config is the validated environment the service runs with.
 type Config struct {
 	Env                string
@@ -28,6 +43,7 @@ type Config struct {
 	MailFrom           string
 	GoogleClientID     string
 	GoogleClientSecret string
+	Storage            StorageConfig
 }
 
 // IsProd reports whether the service runs in production, which is what
@@ -58,6 +74,15 @@ func Load(getenv func(string) string) (Config, error) {
 			Host:     get("SMTP_HOST"),
 			Username: get("SMTP_USERNAME"),
 			Password: get("SMTP_PASSWORD"),
+		},
+		Storage: StorageConfig{
+			Backend:         get("STORAGE_BACKEND"),
+			Path:            get("STORAGE_PATH"),
+			Endpoint:        get("S3_ENDPOINT"),
+			Region:          get("S3_REGION"),
+			Bucket:          get("S3_BUCKET"),
+			AccessKeyID:     get("S3_ACCESS_KEY_ID"),
+			SecretAccessKey: get("S3_SECRET_ACCESS_KEY"),
 		},
 	}
 
@@ -109,6 +134,35 @@ func Load(getenv func(string) string) (Config, error) {
 		problems = append(problems, err.Error())
 	}
 	cfg.TrustedProxies = prefixes
+
+	if cfg.Storage.Backend == "" {
+		cfg.Storage.Backend = "filesystem"
+	}
+	switch cfg.Storage.Backend {
+	case "filesystem":
+		if cfg.Storage.Path == "" {
+			cfg.Storage.Path = "./uploads"
+		}
+	case "s3":
+		// Fail at startup rather than on the first upload, which would be
+		// after a host has already chosen a photo.
+		for _, required := range []struct {
+			name  string
+			value string
+		}{
+			{"S3_REGION", cfg.Storage.Region},
+			{"S3_BUCKET", cfg.Storage.Bucket},
+			{"S3_ACCESS_KEY_ID", cfg.Storage.AccessKeyID},
+			{"S3_SECRET_ACCESS_KEY", cfg.Storage.SecretAccessKey},
+		} {
+			if required.value == "" {
+				problems = append(problems, required.name+" is required when STORAGE_BACKEND=s3")
+			}
+		}
+	default:
+		problems = append(problems,
+			fmt.Sprintf("STORAGE_BACKEND must be filesystem or s3 (got %q)", cfg.Storage.Backend))
+	}
 
 	if cfg.GoogleClientID != "" && cfg.GoogleClientSecret == "" {
 		problems = append(problems, "GOOGLE_CLIENT_SECRET is required when GOOGLE_CLIENT_ID is set")
