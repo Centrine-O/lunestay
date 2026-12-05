@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import type { Amenity, Listing } from "@/lib/api";
 import type { SaveStatus } from "@/lib/autosave";
 
+import { PublishBar } from "./publish-bar";
 import { missingIn, SECTIONS, summarise, type SectionID } from "./sections";
 import { useAutosave } from "./use-autosave";
 import { AmenitiesSection } from "./sections/amenities";
@@ -32,7 +33,7 @@ export function ListingEditor({
 }) {
   const [listing, setListing] = useState(initial);
   const [open, setOpen] = useState<SectionID>("basics");
-  const { save, status } = useAutosave(listing.id, setListing);
+  const { save, flush, status } = useAutosave(listing.id, setListing);
 
   /**
    * An edit updates the local copy at once and queues the patch. The server's
@@ -141,6 +142,7 @@ export function ListingEditor({
         </div>
       </div>
 
+      <PublishBar listing={listing} onListing={setListing} onGoTo={setOpen} flush={flush} />
     </div>
   );
 }
