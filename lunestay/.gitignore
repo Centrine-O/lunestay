@@ -36,3 +36,12 @@ yarn-error.log*
 # Misc
 .DS_Store
 *.pem
+
+# Local toolchain archives
+*.tar.gz
+
+# Go build output (binaries land next to their main package)
+apps/backend/api
+apps/backend/admin
+apps/backend/cmd/api/api
+apps/backend/cmd/admin/admin
