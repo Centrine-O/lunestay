@@ -46,3 +46,11 @@ RETURNING *;
 -- hanging off it from phase 4 onwards, and comes down by being unpublished.
 DELETE FROM listings
 WHERE id = @id AND host_id = @host_id AND status = 'draft';
+
+-- name: SetListingStatus :one
+UPDATE listings SET status = @status
+WHERE id = @id AND host_id = @host_id
+RETURNING *;
+
+-- name: CountListingPhotos :one
+SELECT count(*) FROM listing_photos WHERE listing_id = $1;

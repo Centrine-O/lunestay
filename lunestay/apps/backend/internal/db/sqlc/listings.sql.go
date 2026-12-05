@@ -9,6 +9,17 @@ import (
 	"context"
 )
 
+const countListingPhotos = `-- name: CountListingPhotos :one
+SELECT count(*) FROM listing_photos WHERE listing_id = $1
+`
+
+func (q *Queries) CountListingPhotos(ctx context.Context, listingID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countListingPhotos, listingID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createListing = `-- name: CreateListing :one
 INSERT INTO listings (host_id)
 VALUES ($1)
@@ -148,6 +159,48 @@ func (q *Queries) ListListingsForHost(ctx context.Context, hostID int64) ([]List
 		return nil, err
 	}
 	return items, nil
+}
+
+const setListingStatus = `-- name: SetListingStatus :one
+UPDATE listings SET status = $1
+WHERE id = $2 AND host_id = $3
+RETURNING id, host_id, status, title, description, property_type, room_type, guest_capacity, bedrooms, beds, bathrooms, price_per_night_cents, cleaning_fee_cents, security_deposit_cents, currency, location_lat, location_lng, location_address, location_city, location_country, created_at, updated_at
+`
+
+type SetListingStatusParams struct {
+	Status string `json:"status"`
+	ID     int64  `json:"id"`
+	HostID int64  `json:"host_id"`
+}
+
+func (q *Queries) SetListingStatus(ctx context.Context, arg SetListingStatusParams) (Listing, error) {
+	row := q.db.QueryRow(ctx, setListingStatus, arg.Status, arg.ID, arg.HostID)
+	var i Listing
+	err := row.Scan(
+		&i.ID,
+		&i.HostID,
+		&i.Status,
+		&i.Title,
+		&i.Description,
+		&i.PropertyType,
+		&i.RoomType,
+		&i.GuestCapacity,
+		&i.Bedrooms,
+		&i.Beds,
+		&i.Bathrooms,
+		&i.PricePerNightCents,
+		&i.CleaningFeeCents,
+		&i.SecurityDepositCents,
+		&i.Currency,
+		&i.LocationLat,
+		&i.LocationLng,
+		&i.LocationAddress,
+		&i.LocationCity,
+		&i.LocationCountry,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updateListing = `-- name: UpdateListing :one

@@ -1,6 +1,7 @@
 package listings
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -30,6 +31,8 @@ func (h *Handlers) Routes(r chi.Router, requireHost func(http.Handler) http.Hand
 		r.Get("/listings/{id}", h.get)
 		r.Patch("/listings/{id}", h.patch)
 		r.Delete("/listings/{id}", h.delete)
+		r.Post("/listings/{id}/publish", h.publish)
+		r.Post("/listings/{id}/unpublish", h.unpublish)
 	})
 }
 
@@ -113,6 +116,34 @@ func (h *Handlers) delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handlers) publish(w http.ResponseWriter, r *http.Request) {
+	h.setStatus(w, r, h.svc.Publish)
+}
+
+func (h *Handlers) unpublish(w http.ResponseWriter, r *http.Request) {
+	h.setStatus(w, r, h.svc.Unpublish)
+}
+
+// setStatus is the shared body of publish and unpublish: same lookup, same
+// ownership answer, same response shape.
+func (h *Handlers) setStatus(w http.ResponseWriter, r *http.Request,
+	change func(context.Context, int64, int64) (sqlc.Listing, error)) {
+
+	user, _ := httpx.UserFrom(r.Context())
+	id, err := listingID(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	listing, err := change(r.Context(), id, user.ID)
+	if err != nil {
+		httpx.WriteError(w, r, apiError(err))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, h.detail(r, listing))
+}
+
 // detail assembles the editor's view. Photos and amenities are filled in by
 // later tasks; until then a listing honestly has none.
 func (h *Handlers) detail(r *http.Request, listing sqlc.Listing) DetailResponse {
@@ -130,11 +161,28 @@ func listingID(r *http.Request) (int64, error) {
 	return id, nil
 }
 
+// asIncomplete returns the publish-gate error inside err, or nil.
+func asIncomplete(err error) *IncompleteError {
+	var gate *IncompleteError
+	if errors.As(err, &gate) {
+		return gate
+	}
+	return nil
+}
+
 // apiError maps the service's errors onto the wire.
 func apiError(err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return httpx.Errorf(http.StatusNotFound, "not_found", "No such listing.")
+	case asIncomplete(err) != nil:
+		gate := asIncomplete(err)
+		return &httpx.Error{
+			Status:  http.StatusUnprocessableEntity,
+			Code:    "incomplete",
+			Message: "This listing isn't ready to publish yet.",
+			Fields:  gate.Missing,
+		}
 	case errors.Is(err, ErrNotADraft):
 		return httpx.Errorf(http.StatusConflict, "not_a_draft",
 			"A published listing can be unpublished, but not deleted.")
