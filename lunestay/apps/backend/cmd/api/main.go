@@ -19,8 +19,10 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/Centrine-O/lunestay/apps/backend/internal/auth"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/config"
 	dbx "github.com/Centrine-O/lunestay/apps/backend/internal/db"
+	"github.com/Centrine-O/lunestay/apps/backend/internal/mail"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/server"
 )
 
@@ -103,14 +105,29 @@ func serve(cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("connect to redis: %w", err)
 	}
 
+	// Google is optional: without credentials the routes 404 and the
+	// frontend hides the button.
+	var google auth.GoogleProvider
+	if cfg.GoogleEnabled() {
+		google, err = auth.NewGoogleProvider(ctx,
+			cfg.GoogleClientID, cfg.GoogleClientSecret,
+			cfg.AppBaseURL+"/api/v1/auth/google/callback")
+		if err != nil {
+			return fmt.Errorf("configure google sign-in: %w", err)
+		}
+		log.Info("google sign-in enabled")
+	}
+
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: server.New(server.Deps{
 			Config: cfg,
 			DB:     pool,
 			Redis:  rdb,
+			Mailer: mail.NewSMTP(cfg.SMTP, cfg.MailFrom),
 			Log:    log,
 			Now:    time.Now,
+			Google: google,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

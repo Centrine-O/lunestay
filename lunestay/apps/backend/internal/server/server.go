@@ -28,6 +28,8 @@ type Deps struct {
 	Mailer mail.Mailer
 	Log    *slog.Logger
 	Now    func() time.Time
+	// Google may be nil, which turns Google sign-in off.
+	Google auth.GoogleProvider
 }
 
 // New builds the HTTP handler.
@@ -44,7 +46,7 @@ func New(d Deps) http.Handler {
 	limiter := httpx.NewRateLimiter(d.Redis, d.Now)
 
 	authService := auth.NewService(queries, d.DB, sessions, d.Mailer, d.Config, d.Now)
-	authHandlers := auth.NewHandlers(authService, limiter, d.Config.TrustedProxies, d.Config.IsProd())
+	authHandlers := auth.NewHandlers(authService, limiter, d.Config.TrustedProxies, d.Config.IsProd(), d.Google)
 
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Centrine-O/lunestay/apps/backend/internal/auth"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/config"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/db/sqlc"
 	"github.com/Centrine-O/lunestay/apps/backend/internal/httpx"
@@ -55,25 +56,39 @@ type api struct {
 	q      *sqlc.Queries
 }
 
-// newAPI starts the real router against the real database.
+// newAPI starts the real router against the real database, with Google off.
 func newAPI(t *testing.T) *api {
+	t.Helper()
+	return newAPIWithGoogle(t, nil)
+}
+
+// newAPIWithGoogle starts the router with a Google provider wired in.
+// Passing nil leaves Google unconfigured, as it is in development.
+func newAPIWithGoogle(t *testing.T, google auth.GoogleProvider) *api {
 	t.Helper()
 
 	pool := testutil.DB(t)
 	c := &clock{t: time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)}
 	mailer := &mail.Memory{}
 
+	cfg := config.Config{
+		Env:        "test",
+		AppBaseURL: appBaseURL,
+		MailFrom:   "Lunestay <no-reply@lunestay.local>",
+	}
+	if google != nil {
+		cfg.GoogleClientID = "test-client-id"
+		cfg.GoogleClientSecret = "test-client-secret"
+	}
+
 	handler := server.New(server.Deps{
-		Config: config.Config{
-			Env:        "test",
-			AppBaseURL: appBaseURL,
-			MailFrom:   "Lunestay <no-reply@lunestay.local>",
-		},
+		Config: cfg,
 		DB:     pool,
 		Redis:  testutil.Redis(t),
 		Mailer: mailer,
 		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:    c.now,
+		Google: google,
 	})
 
 	srv := httptest.NewServer(handler)

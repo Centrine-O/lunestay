@@ -25,15 +25,17 @@ const (
 
 // Handlers serves the auth endpoints.
 type Handlers struct {
-	svc     *Service
-	limiter *httpx.RateLimiter
-	trusted []netip.Prefix
-	secure  bool
+	svc      *Service
+	limiter  *httpx.RateLimiter
+	trusted  []netip.Prefix
+	secure   bool
+	provider GoogleProvider
 }
 
-// NewHandlers builds the handler set.
-func NewHandlers(svc *Service, limiter *httpx.RateLimiter, trusted []netip.Prefix, secure bool) *Handlers {
-	return &Handlers{svc: svc, limiter: limiter, trusted: trusted, secure: secure}
+// NewHandlers builds the handler set. provider may be nil, which is how
+// Google sign-in is left off in development.
+func NewHandlers(svc *Service, limiter *httpx.RateLimiter, trusted []netip.Prefix, secure bool, provider GoogleProvider) *Handlers {
+	return &Handlers{svc: svc, limiter: limiter, trusted: trusted, secure: secure, provider: provider}
 }
 
 // Routes mounts the auth endpoints under /auth.
@@ -44,6 +46,10 @@ func (h *Handlers) Routes(r chi.Router) {
 	r.Post("/forgot-password", h.forgotPassword)
 	r.Post("/reset-password", h.resetPassword)
 	r.Get("/providers", h.providers)
+	r.Get("/google/start", h.googleStart)
+	// A GET, so the origin guard does not apply — Google redirects the
+	// browser here and cannot send our Origin header.
+	r.Get("/google/callback", h.googleCallback)
 
 	r.Group(func(r chi.Router) {
 		r.Use(httpx.RequireUser)
@@ -195,7 +201,7 @@ func (h *Handlers) resendVerification(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) providers(w http.ResponseWriter, _ *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"google": h.svc.cfg.GoogleEnabled()})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"google": h.provider != nil})
 }
 
 // Me writes the current user. It lives here so Task 7's flows are complete;
