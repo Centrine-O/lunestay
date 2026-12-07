@@ -42,8 +42,12 @@ jobs:
       TEST_DATABASE_URL: postgres://lunestay:lunestay@localhost:5432/lunestay_test?sslmode=disable
       TEST_REDIS_URL: redis://localhost:6379/15
       # The photo tests write real bytes through the filesystem backend.
+      # A job-level env: can only read github, needs, strategy, matrix, vars,
+      # secrets and inputs - runner.temp here makes the whole file unparseable
+      # and nothing runs at all, so the path is literal. The backend creates
+      # it, and the runner takes it away.
       STORAGE_BACKEND: filesystem
-      STORAGE_PATH: ${{ runner.temp }}/lunestay-uploads
+      STORAGE_PATH: /tmp/lunestay-uploads
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -117,8 +121,9 @@ jobs:
       API_INTERNAL_URL: http://localhost:8080
       MAIL_API_URL: http://localhost:8025
       # Uploaded photos land on the runner's disk and go away with it.
+      # Literal, for the same reason as the backend job above.
       STORAGE_BACKEND: filesystem
-      STORAGE_PATH: ${{ runner.temp }}/lunestay-uploads
+      STORAGE_PATH: /tmp/lunestay-uploads
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
