@@ -24,6 +24,30 @@ async function openSection(page: Page, name: string) {
   await expect(page.getByRole("heading", { name, level: 2 })).toBeVisible();
 }
 
+/**
+ * The editor renders both layouts at once — a panel for the desktop and an
+ * accordion for the phone — and the open section's fields exist in both. Only
+ * the desktop copy is on screen at this viewport, so every lookup inside a
+ * section is scoped to what is visible; an unscoped one matches twice and
+ * fails Playwright's strict mode.
+ */
+const onScreen = { visible: true } as const;
+
+/** field finds a form control by its label, in the layout that is on screen. */
+function field(page: Page, name: string) {
+  return page.getByLabel(name).filter(onScreen);
+}
+
+/** control finds a button inside a section, in the layout that is on screen. */
+function control(page: Page, name: string) {
+  return page.getByRole("button", { name }).filter(onScreen);
+}
+
+/** note finds text inside a section, in the layout that is on screen. */
+function note(page: Page, text: string | RegExp) {
+  return page.getByText(text).filter(onScreen);
+}
+
 /** saved waits for the autosave indicator to settle. */
 async function saved(page: Page) {
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
@@ -51,38 +75,39 @@ test("a host can take a place from draft to published and manage its calendar", 
 
   await test.step("the basics", async () => {
     await openSection(page, "Basics");
-    await page.getByLabel("Title").fill("Quiet garden cottage in Karen");
-    await page.getByLabel("Description").fill(
+    await field(page, "Title").fill("Quiet garden cottage in Karen");
+    await field(page, "Description").fill(
       "A calm place to work and sleep, ten minutes from the shops.",
     );
-    await page.getByLabel("Property type").selectOption("cottage");
-    await page.getByLabel("What guests get").selectOption("entire_place");
+    await field(page, "Property type").selectOption("cottage");
+    await field(page, "What guests get").selectOption("entire_place");
     await saved(page);
   });
 
   await test.step("the space", async () => {
     await openSection(page, "The space");
     // Each listing starts with nothing answered, so one tap sets the minimum.
-    await page.getByRole("button", { name: "More guests" }).click();
-    await page.getByRole("button", { name: "More bedrooms" }).click();
-    await page.getByRole("button", { name: "More beds" }).click();
+    await control(page, "More guests").click();
+    await control(page, "More bedrooms").click();
+    await control(page, "More beds").click();
     await saved(page);
   });
 
   await test.step("the location", async () => {
     await openSection(page, "Location");
-    await expect(page.getByText("No pin yet.")).toBeVisible();
+    await expect(note(page, "No pin yet.")).toBeVisible();
 
     // Clicking the map drops the pin; no geocoder is involved. The click is
     // offset from the centre, which is where the draggable marker sits — a
     // marker swallows the click that would otherwise reach the map.
     await page
       .getByRole("application", { name: /^Map\./ })
+      .filter(onScreen)
       .click({ position: { x: 120, y: 60 } });
-    await expect(page.getByText(/^Pin at /)).toBeVisible();
+    await expect(note(page, /^Pin at /)).toBeVisible();
 
-    await page.getByLabel("Street address").fill("12 Marula Lane");
-    await page.getByLabel("Town or city").fill("Nairobi");
+    await field(page, "Street address").fill("12 Marula Lane");
+    await field(page, "Town or city").fill("Nairobi");
     await saved(page);
   });
 
@@ -93,23 +118,23 @@ test("a host can take a place from draft to published and manage its calendar", 
       .first()
       .setInputFiles(path.join(FIXTURES, "room.png"));
 
-    await expect(page.getByText("Cover")).toBeVisible();
+    await expect(note(page, "Cover")).toBeVisible();
   });
 
   await test.step("amenities", async () => {
     await openSection(page, "Amenities");
-    await page.getByLabel("WiFi").check();
+    await field(page, "WiFi").check();
 
     // "Saving…" going away proves nothing — it can be read before the request
     // has even started. A reload is what proves the tick was stored.
     await page.reload();
     await openSection(page, "Amenities");
-    await expect(page.getByLabel("WiFi")).toBeChecked();
+    await expect(field(page, "WiFi")).toBeChecked();
   });
 
   await test.step("a price", async () => {
     await openSection(page, "Pricing");
-    await page.getByLabel("Price per night").fill("4500");
+    await field(page, "Price per night").fill("4500");
     await saved(page);
   });
 
