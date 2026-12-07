@@ -21,6 +21,28 @@ export const PHOTO_ACCEPT = "image/jpeg,image/png,image/webp";
  * `alreadyHave` is how many photos the listing holds, so the twenty-first is
  * refused before it is sent rather than after.
  */
+/** One chosen file and what is wrong with it, or null when nothing is. */
+export type PhotoPlan = { file: File; problem: string | null };
+
+/**
+ * planPhotoUpload decides a whole selection at once, counting the photos it
+ * is about to send as it goes.
+ *
+ * Checking each file against the count the listing started with is what goes
+ * wrong otherwise: a listing holding eighteen and a host choosing five would
+ * pass all five, send all five, and leave the server to refuse three with a
+ * message about the upload rather than about the limit. A file refused for
+ * its size or format costs no slot, because it is never sent.
+ */
+export function planPhotoUpload(files: File[], alreadyHave: number): PhotoPlan[] {
+  let willHave = alreadyHave;
+  return files.map((file) => {
+    const problem = checkPhotoFile(file, willHave);
+    if (problem === null) willHave += 1;
+    return { file, problem };
+  });
+}
+
 export function checkPhotoFile(file: File, alreadyHave: number): string | null {
   if (alreadyHave >= MAX_PHOTOS) {
     return `A listing can have ${MAX_PHOTOS} photos at most.`;

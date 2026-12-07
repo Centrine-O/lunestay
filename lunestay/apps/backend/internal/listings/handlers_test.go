@@ -1,9 +1,12 @@
 package listings_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Centrine-O/lunestay/apps/backend/internal/testutil/apitest"
 )
@@ -242,5 +245,57 @@ func TestListListingsIncludesCoverPhoto(t *testing.T) {
 	// A listing with no photos says so with a null, not with someone else's.
 	if got := found[withoutPhoto]; got != nil {
 		t.Errorf("cover_photo_url = %v, want null for a listing with no photos", got)
+	}
+}
+
+// breakTable makes every read of one table fail, and puts it back afterwards.
+// It is how a test reaches the path where a query returns an error, without
+// taking the whole pool down and losing the session with it.
+func breakTable(t *testing.T, pool *pgxpool.Pool, name string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, "ALTER TABLE "+name+" RENAME TO "+name+"_hidden"); err != nil {
+		t.Fatalf("hide %s: %v", name, err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, "ALTER TABLE "+name+"_hidden RENAME TO "+name); err != nil {
+			t.Fatalf("restore %s: %v", name, err)
+		}
+	})
+}
+
+// A listing that cannot be read is not a listing with nothing in it. Saying
+// "no photos" to a host whose photos are simply unreadable invites them to
+// upload the whole set again - and tells the editor the listing is no longer
+// publishable.
+func TestDetailFailsLoudlyWhenPhotosCannotBeRead(t *testing.T) {
+	api := apitest.New(t)
+	c := hostClient(t, api, "detail-photos-unreadable@x.com")
+	id := createListing(t, c)
+
+	upload := c.PostFile(fmt.Sprintf("/api/v1/listings/%d/photos", id),
+		"file", "room.png", pngBytes(64))
+	if upload.Status != http.StatusCreated {
+		t.Fatalf("upload: status %d body %s", upload.Status, upload.Raw)
+	}
+
+	breakTable(t, api.Pool, "listing_photos")
+
+	resp := c.Get(fmt.Sprintf("/api/v1/listings/%d", id))
+	if resp.Status != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500; body %s", resp.Status, resp.Raw)
+	}
+}
+
+func TestDetailFailsLoudlyWhenAmenitiesCannotBeRead(t *testing.T) {
+	api := apitest.New(t)
+	c := hostClient(t, api, "detail-amenities-unreadable@x.com")
+	id := createListing(t, c)
+
+	breakTable(t, api.Pool, "listing_amenities")
+
+	resp := c.Get(fmt.Sprintf("/api/v1/listings/%d", id))
+	if resp.Status != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500; body %s", resp.Status, resp.Raw)
 	}
 }
