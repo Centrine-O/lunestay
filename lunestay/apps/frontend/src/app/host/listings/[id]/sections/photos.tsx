@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { apiFetch, type Listing, type ListingPhoto } from "@/lib/api";
-import { checkPhotoFile, PHOTO_ACCEPT } from "@/lib/photo-upload";
+import { PHOTO_ACCEPT, planPhotoUpload } from "@/lib/photo-upload";
 import { API_PREFIX } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
@@ -24,10 +24,17 @@ export function PhotosSection({
 
     setUploading(true);
     try {
+      // `listing` is the prop this call closed over: it does not change as
+      // the loop runs, so the photos added along the way are accumulated here
+      // rather than read back off it.
+      const added: ListingPhoto[] = [];
+
       // One at a time: the server assigns sort_order from the count, so two
       // uploads racing would both claim the same position.
-      for (const file of Array.from(files)) {
-        const problem = checkPhotoFile(file, listing.photos.length);
+      for (const { file, problem } of planPhotoUpload(
+        Array.from(files),
+        listing.photos.length,
+      )) {
         if (problem) {
           toast.error(problem);
           continue;
@@ -46,8 +53,8 @@ export function PhotosSection({
           toast.error("That photo wasn't accepted. Try a different one.");
           continue;
         }
-        const photo = (await response.json()) as ListingPhoto;
-        onListing({ ...listing, photos: [...listing.photos, photo] });
+        added.push((await response.json()) as ListingPhoto);
+        onListing({ ...listing, photos: [...listing.photos, ...added] });
       }
 
       // Re-read, so `missing` and the cover reflect what the server now holds.

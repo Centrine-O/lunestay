@@ -67,6 +67,16 @@ export async function linkFromMail(page: Page, id: string, path: string): Promis
  * signUpAndVerify creates a verified account and leaves the browser signed in
  * as it. Verifying is what signs a new person in, as in the auth journey.
  */
+/**
+ * signUpAndVerify makes a fresh, verified account.
+ *
+ * There is a budget: the API allows five signups an hour from one address
+ * (signupLimit in internal/auth/handlers.go) and every runner is one address.
+ * The suite spends four of those, so a fifth test that signs up turns the e2e
+ * job red - and the failure looks like a broken signup page, not a limit.
+ * Share an account between tests before adding another signup, and locally
+ * flush Redis between runs rather than waiting the hour out.
+ */
 export async function signUpAndVerify(
   page: Page,
   { firstName = "Ann", lastName = "Mwangi" } = {},

@@ -3,6 +3,7 @@ package listings
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -168,7 +169,7 @@ func (h *Handlers) writeDetail(w http.ResponseWriter, r *http.Request, id, hostI
 		httpx.WriteError(w, r, apiError(err))
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, h.detail(r, listing))
+	h.writeDetailOf(w, r, listing)
 }
 
 func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +226,7 @@ func (h *Handlers) get(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, apiError(err))
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, h.detail(r, listing))
+	h.writeDetailOf(w, r, listing)
 }
 
 func (h *Handlers) patch(w http.ResponseWriter, r *http.Request) {
@@ -247,7 +248,7 @@ func (h *Handlers) patch(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, apiError(err))
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, h.detail(r, listing))
+	h.writeDetailOf(w, r, listing)
 }
 
 func (h *Handlers) delete(w http.ResponseWriter, r *http.Request) {
@@ -290,24 +291,37 @@ func (h *Handlers) setStatus(w http.ResponseWriter, r *http.Request,
 		httpx.WriteError(w, r, apiError(err))
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, h.detail(r, listing))
+	h.writeDetailOf(w, r, listing)
 }
 
 // detail assembles the editor's view: the listing, its photos in order, and
 // the amenities it has. A failure to read either is logged and reported as
 // none rather than failing the whole response — the editor can still be used.
-func (h *Handlers) detail(r *http.Request, listing sqlc.Listing) DetailResponse {
+// detail assembles the listing as the host sees it.
+//
+// A read that fails is an error, not an empty list: answering "no photos" for
+// a listing whose photos are merely unreadable tells a host to upload them all
+// again, and puts "Add at least one photo" on a listing that has one.
+func (h *Handlers) detail(r *http.Request, listing sqlc.Listing) (DetailResponse, error) {
 	photos, err := h.svc.Photos(r.Context(), listing.ID, listing.HostID)
 	if err != nil {
-		httpx.LoggerFrom(r.Context()).Error("loading listing photos failed",
-			slog.String("error", err.Error()), slog.Int64("listing_id", listing.ID))
+		return DetailResponse{}, fmt.Errorf("load photos for listing %d: %w", listing.ID, err)
 	}
 	amenities, err := h.svc.AmenityIDs(r.Context(), listing.ID)
 	if err != nil {
-		httpx.LoggerFrom(r.Context()).Error("loading listing amenities failed",
-			slog.String("error", err.Error()), slog.Int64("listing_id", listing.ID))
+		return DetailResponse{}, fmt.Errorf("load amenities for listing %d: %w", listing.ID, err)
 	}
-	return Detail(listing, photos, amenities)
+	return Detail(listing, photos, amenities), nil
+}
+
+// writeDetailOf answers with the assembled listing, or fails the request.
+func (h *Handlers) writeDetailOf(w http.ResponseWriter, r *http.Request, listing sqlc.Listing) {
+	body, err := h.detail(r, listing)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, body)
 }
 
 // listingID reads the {id} path parameter.

@@ -1,0 +1,32 @@
+name: Lint workflows
+
+# This lives in its own file on purpose. A workflow that cannot be parsed
+# never runs any of its own jobs: GitHub records a run with zero jobs and a
+# conclusion of "failure", which on the Actions tab is indistinguishable from
+# a test that failed. That is how an invalid ci.yml went unnoticed through two
+# merges. A sibling workflow still runs when ci.yml is broken, so the check
+# has to be here rather than a job inside it.
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/**"]
+  pull_request:
+    branches: [main]
+    paths: [".github/workflows/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      # Pinned, so a new release cannot turn this red on its own. shellcheck
+      # and pyflakes are off: the job is here to catch a file GitHub would
+      # refuse, not to style the scripts inside it.
+      - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -no-color -shellcheck= -pyflakes=
